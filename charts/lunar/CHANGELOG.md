@@ -11,40 +11,6 @@ history see `git log -- charts/lunar/`.
 
 ## [Unreleased]
 
-### Added
-
-- Opt-in `grafana.provisioning.contentOwner: release` for bundled Postgres-backed
-  Grafana: pods install only local plugins and the post-release hook owns shared
-  content, reporting failures to Helm. Local plugin failures retry every 30 seconds
-  within the running sidecar so they do not take a healthy Grafana out of service.
-  The default `pod` retains existing SQLite
-  and external behavior. Requires a tool image supporting `--plugins-only` and
-  `--content-only`, and serialized release/recovery runs. No SQL lock or new
-  provisioner volume mounts. This additive value requires a chart minor release.
-
-- Grant the operator core Events `list` in the script-pod namespace for image
-  pull tracing. Image tracing follows normal tracing configuration and sampling,
-  with no separate option or environment flag. Existing Events `create` / `patch`
-  permissions remain in place. Requires an operator image with image pull tracing
-  support.
-
-### Changed
-
-- Hooks that omit `clone_depth` now check out only the commit under test by
-  default. Set `hub.snippetDefaultCloneDepth: full` to keep full history as the
-  installation default. Use `clone_depth: full` on individual hooks that read
-  older history. A matching `hub.extraEnv` entry continues to take precedence
-  over the Helm value.
-
-### Security
-
-- The Grafana kiosk sidecar no longer shows its nginx version in the `Server`
-  header or on error pages.
-- Fixed response header injection in the kiosk sidecar: an encoded line break
-  in a dashboard URL could add a header, such as `Set-Cookie`, to its redirect.
-- The bundled Grafana is upgraded from 13.1.6 to 13.1.10, and the kiosk
-  sidecar's nginx from 1.31.3 to 1.31.8, for their security fixes.
-
 ## [5.2.1]
 
 Chart-only release using the same default images as 5.2.0.
@@ -59,6 +25,16 @@ Chart-only release using the same default images as 5.2.0.
   without commas or spaces, or the render fails. The default `[]` leaves the
   rendered Hub environment unchanged.
 
+## [5.2.0] - 2026-11-24
+
+### Changed
+
+- Hooks that omit `clone_depth` now check out only the commit under test by
+  default. Set `hub.snippetDefaultCloneDepth: full` to keep full history as the
+  installation default. Use `clone_depth: full` on individual hooks that read
+  older history. A matching `hub.extraEnv` entry continues to take precedence
+  over the Helm value.
+
 ## [5.1.1] - 2026-11-19
 
 ### Security
@@ -68,6 +44,38 @@ Chart-only release using the same default images as 5.2.0.
   and CVE-2026-113425 (NGINX2Root). The bundled kiosk configuration does not
   enable HTTP/2, HTTP/3, request-time DNS resolution, or mail proxying.
   See the [nginx security advisories](https://nginx.org/en/security_advisories.html).
+
+## [5.1.0] - 2026-11-18
+
+### Added
+
+- Opt-in `grafana.provisioning.contentOwner: release` for bundled Postgres-backed
+  Grafana: pods install only local plugins and the post-release hook owns shared
+  content, reporting failures to Helm. Local plugin failures retry every 30 seconds
+  within the running sidecar so they do not take a healthy Grafana out of service.
+  The default `pod` retains existing SQLite
+  and external behavior. Requires a tool image supporting `--plugins-only` and
+  `--content-only`, and serialized release/recovery runs. No SQL lock or new
+  provisioner volume mounts. This additive value requires a chart minor release.
+
+### Security
+
+- The Grafana kiosk sidecar no longer shows its nginx version in the `Server`
+  header or on error pages.
+- Fixed response header injection in the kiosk sidecar: an encoded line break
+  in a dashboard URL could add a header, such as `Set-Cookie`, to its redirect.
+- The bundled Grafana is upgraded from 13.1.6 to 13.1.10, and the kiosk
+  sidecar's nginx from 1.31.3 to 1.31.8, for their security fixes.
+
+## [5.0.0] - 2026-11-12
+
+### Added
+
+- Grant the operator core Events `list` in the script-pod namespace for image
+  pull tracing. Image tracing follows normal tracing configuration and sampling,
+  with no separate option or environment flag. Existing Events `create` / `patch`
+  permissions remain in place. Requires an operator image with image pull tracing
+  support.
 
 ## [4.14.0] - 2026-11-03
 
