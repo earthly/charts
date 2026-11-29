@@ -13,14 +13,6 @@ history see `git log -- charts/lunar/`.
 
 ### Added
 
-- `grafana.sso.extraRedirectURIs`: more URIs the Hub may send a signed-in
-  browser back to, appended after Grafana's own callback in
-  `HUB_UI_OAUTH_REDIRECT_URIS`. It lets another UI sign people in through the
-  Hub as the `lunar-grafana` client, such as the Lunar web UI at
-  `https://<host>/auth/callback`. Each entry must be an absolute http(s) URL
-  without commas or spaces, or the render fails. The default `[]` leaves the
-  rendered Hub environment unchanged.
-
 - Opt-in `grafana.provisioning.contentOwner: release` for bundled Postgres-backed
   Grafana: pods install only local plugins and the post-release hook owns shared
   content, reporting failures to Helm. Local plugin failures retry every 30 seconds
@@ -52,6 +44,20 @@ history see `git log -- charts/lunar/`.
   in a dashboard URL could add a header, such as `Set-Cookie`, to its redirect.
 - The bundled Grafana is upgraded from 13.1.6 to 13.1.10, and the kiosk
   sidecar's nginx from 1.31.3 to 1.31.8, for their security fixes.
+
+## [5.2.1]
+
+Chart-only release using the same default images as 5.2.0.
+
+### Added
+
+- `grafana.sso.extraRedirectURIs`: more URIs the Hub may send a signed-in
+  browser back to, appended after Grafana's own callback in
+  `HUB_UI_OAUTH_REDIRECT_URIS`. It lets another UI sign people in through the
+  Hub as the `lunar-grafana` client, such as the Lunar web UI at
+  `https://<host>/auth/callback`. Each entry must be an absolute http(s) URL
+  without commas or spaces, or the render fails. The default `[]` leaves the
+  rendered Hub environment unchanged.
 
 ## [5.1.1] - 2026-11-19
 
