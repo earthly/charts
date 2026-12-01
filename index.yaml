@@ -2,6 +2,16 @@ apiVersion: v1
 entries:
   lunar:
   - apiVersion: v2
+    created: "2026-12-01T21:16:38.492630886Z"
+    description: "A Helm chart for Earthly Lunar \U0001F319"
+    digest: 0102f56d32756c1d8482699381135cc85c7bf7454e695599a44aec654bd62c9a
+    kubeVersion: '>=1.29.0-0'
+    name: lunar
+    type: application
+    urls:
+    - https://github.com/earthly/charts/releases/download/lunar-5.3.0/lunar-5.3.0.tgz
+    version: 5.3.0
+  - apiVersion: v2
     created: "2026-11-29T18:29:21.437116108Z"
     description: "A Helm chart for Earthly Lunar \U0001F319"
     digest: 09573dbc07c71727021f05efba29c19118d18eaab34ba9d5e90479eab440fd2e
@@ -1035,4 +1045,4 @@ entries:
     urls:
     - https://github.com/earthly/charts/releases/download/lunar-0.1.0/lunar-0.1.0.tgz
     version: 0.1.0
-generated: "2026-11-29T18:29:21.437407566Z"
+generated: "2026-12-01T21:16:38.492975602Z"
