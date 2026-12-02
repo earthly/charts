@@ -426,9 +426,9 @@ spec:
             {{- end }}
 
       volumes:
-        # /var/lib/lunar holds no durable state — re-extracted runtimes and a
-        # rebuildable snippet-code cache (code is served from S3, B1) — so it's
-        # an ephemeral emptyDir, not a PVC. This lets the hub run N>1 replicas
+        # /var/lib/lunar holds no durable state — only a rebuildable
+        # snippet-code cache (code is served from S3, B1) — so it's an
+        # ephemeral emptyDir, not a PVC. This lets the hub run N>1 replicas
         # with a RollingUpdate (no shared RWO PVC to contend for).
         - name: hub-data
           emptyDir:
