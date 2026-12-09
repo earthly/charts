@@ -11,6 +11,13 @@ history see `git log -- charts/lunar/`.
 
 ## [Unreleased]
 
+## [5.4.0] - 2026-12-09
+
+### Changed
+
+- Update the default Hub, script operator, init, and sidecar images from
+  5.3.1 to 5.4.0.
+
 ## [5.2.1]
 
 Chart-only release using the same default images as 5.2.0.
