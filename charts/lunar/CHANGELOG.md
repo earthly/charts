@@ -11,6 +11,19 @@ history see `git log -- charts/lunar/`.
 
 ## [Unreleased]
 
+## [5.4.1] - 2026-12-09
+
+### Changed
+
+- Update the default Hub, script operator, init, and sidecar images from
+  5.4.0 to 5.4.1.
+
+### Fixed
+
+- The Hub evaluates GitLab merge request heads that moved while the request was
+  closed, avoids collecting on metadata edits when the diff cannot be listed,
+  and treats diffs truncated by GitLab's limits as unknown for path scoping.
+
 ## [5.4.0] - 2026-12-09
 
 ### Changed
