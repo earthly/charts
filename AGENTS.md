@@ -1,41 +1,32 @@
 # AI Agent Guide for `earthly/charts`
 
-## What this repo is
-
 Public Helm charts for [Earthly Lunar](https://docs-lunar.earthly.dev/). Only
 one chart lives here today:
 
 - [`charts/lunar`](charts/lunar) — Lunar Hub + Operator + Grafana
+
+This file is for coding agents (and humans) working on the repo itself.
+User-facing install/values docs live in `README.md`.
+
+## Commands
+
+### Test
+
+```bash
+python3 scripts/test-grafana-lifecycle.py
+```
+
+Needs `helm` and PyYAML (CI installs `PyYAML==6.0.3`). The `Chart tests`
+workflow runs it on pull requests that touch `charts/lunar/**`, the script or
+the workflow.
+
+### Release flow
 
 The chart is published to `https://earthly.github.io/charts` by
 [`chart-releaser-action`](https://github.com/helm/chart-releaser-action) on
 every push to `main`. Each push that changes `charts/lunar/Chart.yaml`'s
 `version` field cuts a new release; pushes that don't touch the version are
 no-ops on the release index.
-
-This file is for coding agents (and humans) working on the repo itself.
-User-facing install/values docs live in `README.md`.
-
-## Layout
-
-```text
-charts/lunar/         # the lunar chart
-  Chart.yaml          # chart metadata (name, version, kubeVersion)
-  CHANGELOG.md        # per-chart release notes (canonical for chart history)
-  README.md           # values reference + install guide (publicly rendered)
-  values.yaml         # default values for the chart
-  templates/          # k8s manifest templates (hub, operator, grafana, etc.)
-  scripts/            # helper scripts shipped with the chart (e.g. create-github-app.sh)
-scripts/              # repo tooling, NOT shipped with the chart
-  sync-release-notes.sh  # mirror CHANGELOG.md sections into GitHub release notes
-.github/workflows/    # CI: chart-releaser on main, bump-and-pr on dispatch
-.github/CODEOWNERS    # @dchw owns everything by default
-CHANGELOG.md          # repo-level index pointing at per-chart changelogs
-lunar.yml             # lunar-config: domain + codeowners + description
-README.md             # repo-level README
-```
-
-## Release flow
 
 1. A new Lunar version (`lunar-hub-vX.Y.Z`) is released from `earthly/lunar`.
 2. The `bump-and-pr.yml` workflow here is triggered (`workflow_dispatch`) with
@@ -53,12 +44,15 @@ README.md             # repo-level README
    and copies the matching `## [X.Y.Z]` section from
    `charts/lunar/CHANGELOG.md` into that release's notes (see below).
 
+A release PR merged by the bump workflow's auto-merge doesn't run steps 4–5
+on merge (see Traps).
+
 So: **the changelog entry IS the release notes.** Write the
 `charts/lunar/CHANGELOG.md` section for the new version — usually as part of the
 release PR or a follow-up on the same `release/X.Y.Z` branch before the bump PR
 merges — and the release body is populated for you.
 
-## Release notes are derived from the changelog
+### Release notes are derived from the changelog
 
 `chart-releaser` seeds every release body with the chart `description`, so
 without help every release reads `A Helm chart for Earthly Lunar 🌙`.
@@ -86,10 +80,8 @@ scripts/sync-release-notes.sh --version 2.4.0       # just one release
 Needs an authenticated `gh` and `awk`. Defaults to `$GITHUB_REPOSITORY`
 (falls back to `earthly/charts`).
 
-## Editing checklist
+## Done means
 
-- **Bumping the chart**: don't edit `Chart.yaml` / `values.yaml` image tags by
-  hand. Trigger the `bump-and-pr.yml` workflow via `workflow_dispatch`.
 - **Changing template behavior**: update `charts/lunar/templates/*.yaml` and
   `values.yaml`. Bump the chart minor (`X.Y+1.0`) for additions, major
   (`X+1.0.0`) for breaking values-shape changes, patch for fixes. Add a
@@ -99,6 +91,10 @@ Needs an authenticated `gh` and `awk`. Defaults to `$GITHUB_REPOSITORY`
 - **Workflow / tooling changes**: anything under `.github/workflows/` or
   `scripts/` — these aren't chart-versioned; track them in git history (the
   repo-level `CHANGELOG.md` is just an index, not a per-commit log).
+- **Any change to `charts/lunar/**`, `scripts/test-grafana-lifecycle.py` or
+  `.github/workflows/chart-tests.yml`**: the `Chart tests` workflow passes.
+  For the bot's commit on a `bump-and-pr.yml` release PR, the bump job's test
+  run counts; later pushes run `Chart tests` as usual.
 
 ## Conventions
 
@@ -108,6 +104,40 @@ Needs an authenticated `gh` and `awk`. Defaults to `$GITHUB_REPOSITORY`
   multi-App GitHub auth`) so it's obvious from the release log.
 - **CODEOWNERS**: `@dchw` is the default (`.github/CODEOWNERS`). Add additional
   owners per-path if a surface gets a dedicated owner.
+
+## Ask first / never
+
+- **Bumping the chart for a new Lunar version**: don't edit `Chart.yaml` /
+  `values.yaml` image tags by hand. Trigger the `bump-and-pr.yml` workflow via
+  `workflow_dispatch`, after asking.
+- Ask before dispatching `bump-and-pr.yml` or `Release Charts`. The first opens
+  a release PR set to auto-merge; the second publishes to the public Helm index.
+
+## Traps
+
+- A release PR merged by `GITHUB_TOKEN` (`bump-and-pr.yml`'s auto-merge)
+  doesn't trigger `release.yml`, so release flow steps 4–5 don't happen on
+  merge: publish by dispatching the `Release Charts` workflow by hand, after
+  asking (see Ask first / never).
+
+## Layout
+
+```text
+charts/lunar/         # the lunar chart
+  Chart.yaml          # chart metadata (name, version, kubeVersion)
+  CHANGELOG.md        # per-chart release notes (canonical for chart history)
+  README.md           # values reference + install guide (publicly rendered)
+  values.yaml         # default values for the chart
+  templates/          # k8s manifest templates (hub, operator, grafana, etc.)
+  scripts/            # helper scripts shipped with the chart (e.g. create-github-app.sh)
+scripts/              # repo tooling, NOT shipped with the chart
+  sync-release-notes.sh  # mirror CHANGELOG.md sections into GitHub release notes
+.github/workflows/    # CI: chart-releaser on main, bump-and-pr on dispatch
+.github/CODEOWNERS    # @dchw owns everything by default
+CHANGELOG.md          # repo-level index pointing at per-chart changelogs
+lunar.yml             # lunar-config: domain + codeowners + description
+README.md             # repo-level README
+```
 
 ## Pointers
 
