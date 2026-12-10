@@ -511,9 +511,9 @@ hub:
       secretName: ""
       secretKey: "secrets"
       perKey: false
-  # Ephemeral scratch mounted at /var/lib/lunar (re-extracted runtimes + a
-  # rebuildable snippet-code cache). No durable state lives here — snippet code
-  # is served from S3 — so it is an emptyDir, not a PVC. sizeLimit caps it.
+  # Ephemeral scratch mounted at /var/lib/lunar (a rebuildable snippet-code
+  # cache). No durable state lives here — snippet code is served from S3 — so
+  # it is an emptyDir, not a PVC. sizeLimit caps it.
   stateDir:
     sizeLimit: 2Gi
   # Default checkout depth for snippet hooks that do not declare clone_depth.
