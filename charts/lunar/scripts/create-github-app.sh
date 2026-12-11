@@ -82,7 +82,7 @@ print(json.dumps({
 
 # Start a callback server that captures the code from GitHub's redirect.
 # Loops until a valid code is received, ignoring stray requests (e.g. favicon).
-python3 - "$CALLBACK_PORT" "$TMPDIR" <<'PYSERVER' &
+PYSERVER_CODE=$(cat <<'PYSERVER'
 import sys, os
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -109,6 +109,8 @@ server = HTTPServer(("127.0.0.1", int(sys.argv[1])), Handler)
 while not os.path.exists(code_file):
     server.handle_request()
 PYSERVER
+)
+python3 -c "$PYSERVER_CODE" "$CALLBACK_PORT" "$TMPDIR" &
 CALLBACK_PID=$!
 trap 'rm -rf "$TMPDIR"; kill "$CALLBACK_PID" 2>/dev/null || true' EXIT
 
