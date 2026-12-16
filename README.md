@@ -540,6 +540,11 @@ Retries stop after installation succeeds. Grafana remains available while plugin
 are missing, but panels that need them may not work until installation succeeds.
 `skipPlugins: true` still supports plugins installed out of band.
 
+With `hub.replicaCount: 0`, Helm skips the Grafana provisioning Job in both
+`chart` and `external` modes. The migration Job still runs. A Helm upgrade that
+restores Hub replicas also runs provisioning. Scaling the Deployment directly
+does not trigger a Helm hook.
+
 The post-install/post-upgrade Job waits for Grafana and Hub, then applies Lunar's
 datasources, folder, dashboards and existing organization preferences through the
 Grafana API. It does not install plugins. Pod readiness does not wait for this
@@ -695,7 +700,7 @@ The central gRPC/HTTP server. Stores metadata, evaluates policies, and serves th
 | `hub.image.repository` | Hub container image | `ghcr.io/earthly/lunar-hub` |
 | `hub.image.tag` | Image tag | `2.1.1` |
 | `hub.image.pullPolicy` | Pull policy | `IfNotPresent` |
-| `hub.replicaCount` | Number of Hub replicas. Set `0` to suspend the serving Deployment during maintenance; the migration Job still runs on install/upgrade | `2` |
+| `hub.replicaCount` | Number of Hub replicas. Set `0` to suspend the Hub during maintenance. The migration Job still runs and Grafana provisioning is deferred until a Helm upgrade restores Hub replicas | `2` |
 | `hub.maxWorkers.collect` | Max Hub workers for collector queue jobs; `0` means unlimited | `10` |
 | `hub.maxWorkers.policy` | Max Hub workers for policy queue jobs; `0` means unlimited | `20` |
 | `hub.maxWorkers.cronCollect` | Max Hub workers for cron collector queue jobs; `0` means unlimited | `5` |

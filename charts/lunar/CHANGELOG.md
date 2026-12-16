@@ -11,6 +11,14 @@ history see `git log -- charts/lunar/`.
 
 ## [Unreleased]
 
+## [6.0.0]
+
+### Fixed
+
+- Skip the Grafana provisioning Job when `hub.replicaCount` is zero so Helm
+  does not time out waiting for a suspended Hub. Database migrations still run.
+  Provisioning resumes on a Helm upgrade that restores Hub replicas.
+
 ## [5.4.1] - 2026-12-09
 
 ### Changed

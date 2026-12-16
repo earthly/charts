@@ -62,6 +62,23 @@ class GrafanaLifecycleTest(unittest.TestCase):
         self.assertNotIn("--content-only", command)
         self.assertNotIn("--plugins-only", sidecar["args"][0])
 
+    def test_provisioning_waits_for_an_upgrade_with_hub_replicas(self):
+        for grafana in (
+            {"mode": "chart"},
+            {"mode": "chart", "db": DB, "replicaCount": 2, "provisioning": {"contentOwner": "release"}},
+            {"mode": "external", "auth": {"secretName": "external-auth"}},
+        ):
+            with self.subTest(grafana=grafana):
+                paused = self.docs(hub={"replicaCount": 0}, **grafana)
+                jobs = [d["metadata"]["name"] for d in paused if d and d["kind"] == "Job"]
+                self.assertNotIn("lunar-grafana-provision", jobs)
+                self.assertIn("lunar-hub-migrate", jobs)
+                self.assertEqual(resource(paused, "Deployment", "lunar-hub")["spec"]["replicas"], 0)
+
+                resumed = self.docs(hub={"replicaCount": 1}, **grafana)
+                job = resource(resumed, "Job", "lunar-grafana-provision")
+                self.assertIn("post-upgrade", job["metadata"]["annotations"]["helm.sh/hook"])
+
     def test_release_splits_local_plugins_from_content(self):
         docs = self.docs(db=DB, replicaCount=2, provisioning={"contentOwner": "release"})
         sidecar, job = containers(docs)
