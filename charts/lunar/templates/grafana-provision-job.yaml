@@ -1,8 +1,7 @@
 {{/*
 Grafana content provisioning hook. Runs the lunar-dashboards image (deploy.sh) as a
-post-install/post-upgrade hook so plugins/datasources/dashboards are (re)installed
-on every Hub install/upgrade — into the chart's own Grafana pod or a customer-owned
-external Grafana. When mode is chart, GRAFANA_URL points at the in-cluster Service
+post-install/post-upgrade hook to provision the chart's own Grafana pod or a
+customer-owned Grafana. When mode is chart, GRAFANA_URL points at the in-cluster Service
 (the direct route; its kiosk proxy passes /api through with basic-auth intact); for
 an external Grafana it is omitted and deploy.sh resolves the endpoint (URL + auth)
 from the Hub over gRPC. The read-only DB connection is always resolved from the Hub.
@@ -13,7 +12,8 @@ the Hub upgrade — the Hub is the product, dashboards are a convenience, and th
 reconverge sidecar (chart pod) + next upgrade re-converge. hook-weight 5 runs it
 after the hub Deployment; an init container waits for the Hub's gRPC (and, for the
 chart pod, Grafana's API) before deploy.sh runs, so it doesn't race the hub becoming
-Ready on a fresh install.
+Ready on a fresh install. With zero Hub replicas this wait cannot succeed, so
+defer the Job until a Helm upgrade restores Hub replicas.
 
 Not rendered in external-manual mode, where the operator runs the same image
 themselves from outside the cluster. Only the Job goes away — the Hub-side wiring
@@ -21,7 +21,7 @@ it would have consumed (GetGrafanaEndpoint, GetGrafanaConnectionString, the
 read-only grafana_user role) is keyed on `ne "off"` and is untouched, which is
 what makes the out-of-cluster run work.
 */}}
-{{- if has .Values.grafana.mode (list "chart" "external") -}}
+{{- if and (has .Values.grafana.mode (list "chart" "external")) (gt (int .Values.hub.replicaCount) 0) -}}
 {{- $img := include "lunar.provisioningImage" . -}}
 apiVersion: batch/v1
 kind: Job

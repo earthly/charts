@@ -42,11 +42,11 @@ hub:
   # Number of hub replicas. The hub is stateless (state lives in Postgres and
   # S3), so HA (multi-replica) is the recommended default. N=2 tolerates losing
   # one pod; scale to 3 for more headroom. Set 1 for a minimal single-instance
-  # install, or 0 to suspend the Hub during maintenance. The pre-install /
-  # pre-upgrade migration Job still runs at 0; only the serving Deployment is
-  # suspended. NOTE: total Postgres connections scale with replicaCount — see
-  # db.maxPoolConns below and size max_connections accordingly. See the HA
-  # operations runbook.
+  # install, or 0 to suspend the Hub during maintenance. At 0 the migration
+  # Job still runs, but the Grafana provisioning Job is skipped until a Helm
+  # upgrade restores Hub replicas. Total Postgres connections scale with
+  # replicaCount. See db.maxPoolConns below and the HA operations runbook
+  # to size max_connections accordingly.
   replicaCount: 2
   # Grace period for the hub to drain on SIGTERM; must be >= preStopSleepSeconds
   # plus the hub's shutdown budget (HUB_SHUTDOWN_TIMEOUT, default 45s).
@@ -526,7 +526,7 @@ hub:
   image:
     repository: "ghcr.io/earthly/lunar-hub"
     pullPolicy: IfNotPresent
-    tag: "5.5.0"
+    tag: "6.0.0"
   service:
     type: ClusterIP
     ports:
@@ -683,15 +683,15 @@ operator:
   image:
     repository: "ghcr.io/earthly/lunar-snippet-operator"
     pullPolicy: IfNotPresent
-    tag: "5.5.0"
+    tag: "6.0.0"
   initImage:
     repository: "ghcr.io/earthly/lunar-snippet-init"
     pullPolicy: IfNotPresent
-    tag: "5.5.0"
+    tag: "6.0.0"
   sidecarImage:
     repository: "ghcr.io/earthly/lunar-snippet-sidecar"
     pullPolicy: IfNotPresent
-    tag: "5.5.0"
+    tag: "6.0.0"
   # Namespace where script pods are created. Defaults to the release namespace.
   # If set, the namespace must already exist — the chart will not create it.
   scriptNamespace: ""
@@ -987,13 +987,10 @@ grafana:
   # It resolves the target Grafana endpoint + a read-only DB connection from the
   # Hub over gRPC, so it needs no Grafana/DB args here.
   #
-  # Runs on every Hub install/upgrade in chart and external modes, targeting the
-  # chart's own Grafana pod (mode=chart:
-  # provisioned directly via the in-cluster Service, admin auth auto-wired from the
-  # grafana-admin secret; a reconverge sidecar on the pod also re-applies on every
-  # pod start, so a recreated pod self-heals without waiting for the next Hub
-  # upgrade) or an external Grafana (mode=external: endpoint resolved from the
-  # Hub). The read-only grafana_user DB password (dbPassword below) is
+  # The provisioning Job runs on install/upgrade when hub.replicaCount is
+  # positive. In chart mode it uses the in-cluster Service and grafana-admin
+  # secret. In external mode it resolves the endpoint from the Hub.
+  # The read-only grafana_user DB password (dbPassword below) is
   # chart-generated — no operator config needed.
   provisioning:
     # pod: full provisioning on pod start plus the release hook (SQLite-safe).

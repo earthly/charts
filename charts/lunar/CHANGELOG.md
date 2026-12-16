@@ -11,6 +11,26 @@ history see `git log -- charts/lunar/`.
 
 ## [Unreleased]
 
+## [6.0.0]
+
+### Changed
+
+- Update the default Hub, script operator, init, and sidecar images from
+  5.5.0 to 6.0.0.
+
+### Fixed
+
+- Skip the Grafana provisioning Job when `hub.replicaCount` is zero so Helm
+  does not time out waiting for a suspended Hub. Database migrations still run.
+  Provisioning resumes on a Helm upgrade that restores Hub replicas.
+
+## [5.5.0] - 2026-12-16
+
+### Changed
+
+- Update the default Hub, script operator, init, and sidecar images from
+  5.4.1 to 5.5.0.
+
 ## [5.4.1] - 2026-12-09
 
 ### Changed
