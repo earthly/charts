@@ -1,6 +1,7 @@
 domain: engineering.lunar.public
 codeowners:
   - dchw
+compliance: [soc2]
 
 description: Public Helm charts for Lunar
 tags: [soc2]
