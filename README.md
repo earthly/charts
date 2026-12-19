@@ -674,9 +674,9 @@ By default, every script pod clones from your Git server. With the Git cache, on
 
 The chart gives the operator the cache's HTTPS address, the path to its CA certificate and the wait time. Script pods run `git fetch` against `/v2/<folder>/<host>/<path>.git`. The folder is `requested` for `shallow` and `full` for both `base` and `full`. The cache can hold the first fetch while it gets the commit and waits for resources. Only that fetch sends `gitCache.waitSeconds` in milliseconds, by default `-o wait_ms=30000`.
 
-The cache attempt has 2 minutes for `shallow` and 5 minutes for `base` and `full`, including the wait. If the cache fails before sending pack data, or if no pack data arrives within 60 seconds even with keepalives, the pod clones directly with a fresh 2 or 5 minutes. An interrupted download after pack data starts fails the pod. If a checkout from the cache has no merge base or default branch, the pod starts again directly, in the same clone mode.
+The cache attempt has 2 minutes for `shallow` and 5 minutes for `base` and `full`, including the wait. If the cache fails before sending pack data, or if no pack data arrives within 60 seconds even with keepalives, the pod clones directly with a fresh 2 or 5 minutes. An interrupted download after pack data starts fails the pod, and Lunar retries the job. From the third attempt on, the pod clones directly. If a checkout from the cache has no merge base or default branch, the pod starts again directly, in the same clone mode.
 
-With cache images that support cold downloads, script pods can read a shallow commit as it arrives in an empty copy of the repository. Lower `gitCache.coldDownloadsPerHost` if many new repositories overload a Git server at once. Ordinary fetches and access checks do not count toward this limit.
+Script pods can read a shallow commit as it arrives in an empty copy of the repository (a cold download). Lower `gitCache.coldDownloadsPerHost` if many new repositories overload a Git server at once. Ordinary fetches and access checks do not count toward this limit.
 
 When you upgrade from a chart without `gitCache`, use `--reset-then-reuse-values` (Helm 3.14 or later) rather than `--reuse-values` to turn the cache on. Otherwise its default settings are missing, such as its memory limit, and the upgrade can fail.
 
@@ -1116,7 +1116,7 @@ One pod shares downloads from your Git server across script pods. Off by default
 | `gitCache.enabled` | Deploy the cache and its volume. Requires `image.tag`, `allowedHosts` and `tls.secretName` | `false` |
 | `gitCache.routeClones` | Send script pods' clones through the cache. Requires `enabled` and [compatible operator and init images](#git-cache). Has no effect with the default 6.0.0 images | `false` |
 | `gitCache.waitSeconds` | Seconds the cache may hold the first `git fetch`, from 1 to 45 | `30` |
-| `gitCache.coldDownloadsPerHost` | Maximum concurrent [cold downloads](#git-cache) per Git server. Must be a positive integer. Cache images without cold downloads ignore it | `8` |
+| `gitCache.coldDownloadsPerHost` | Maximum concurrent [cold downloads](#git-cache) per Git server. Must be a positive integer | `8` |
 | `gitCache.allowedHosts` | Hostnames of the Git servers the cache may contact, with the port (1 to 65535) if there is one. Only GitHub and GitLab are supported, including self-hosted ones | `[]` |
 | `gitCache.expireCommits.enabled` | Expire unused commits. Off keeps them until the cache needs space or restarts | `true` |
 | `gitCache.expireCommits.afterDays` | Days without use before a commit expires, from 1 to 9999. [Cleaning](#choosing-the-volume-size) only deletes data that no ref reaches | `3` |

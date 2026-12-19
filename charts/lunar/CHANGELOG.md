@@ -23,8 +23,8 @@ history see `git log -- charts/lunar/`.
   for the cache's `/v2/` URLs. Both switches are off by default.
   The cache can hold the first fetch for `gitCache.waitSeconds` (default 30).
   If it fails before any pack data arrives, the script pod clones directly.
-  On images that support cold downloads, `gitCache.coldDownloadsPerHost`
-  limits them to 8 at a time per Git server by default.
+  `gitCache.coldDownloadsPerHost` limits first downloads of new repositories
+  to 8 at a time per Git server by default.
 
 ## [6.0.0]
 

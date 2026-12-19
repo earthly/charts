@@ -861,7 +861,7 @@ gitCache:
   waitSeconds: 30
   # How many shallow downloads from each Git server can run at once while
   # pods read commits as they arrive in an empty cache copy. A positive
-  # whole number. Cache images without cold downloads ignore this setting.
+  # whole number.
   coldDownloadsPerHost: 8
   # Hostnames of the Git servers the cache may contact, as they appear in clone
   # URLs, with the port (1 to 65535) if there is one.
