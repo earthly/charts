@@ -23,6 +23,9 @@ User-managed (you must create these before pods start):
 {{- if and (ne .Values.grafana.mode "off") .Values.grafana.auth.secretName }}
   {{ printf "%-40s" .Values.grafana.auth.secretName }}  keys: {{ if .Values.grafana.auth.tokenKey }}{{ .Values.grafana.auth.tokenKey }}{{ else }}{{ .Values.grafana.auth.userKey }}, {{ .Values.grafana.auth.passwordKey }}{{ end }}
 {{- end }}
+{{- if (.Values.gitCache | default dict).enabled }}
+  {{ printf "%-40s" .Values.gitCache.tls.secretName }}  keys: tls.crt, tls.key, ca.crt
+{{- end }}
 {{- if or .Values.hub.secrets.collector.secretName .Values.hub.secrets.cataloger.secretName .Values.hub.secrets.policy.secretName }}
 
 Runtime secrets (optional; only when the corresponding secretName is set):

@@ -5,6 +5,7 @@ on:
     paths:
       - charts/lunar/**
       - scripts/test-grafana-lifecycle.py
+      - scripts/test-git-cache.py
       - .github/workflows/chart-tests.yml
 
 permissions:
@@ -18,3 +19,4 @@ jobs:
       - uses: azure/setup-helm@v4
       - run: python3 -m pip install PyYAML==6.0.3
       - run: python3 scripts/test-grafana-lifecycle.py
+      - run: python3 scripts/test-git-cache.py

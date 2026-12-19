@@ -10,6 +10,7 @@ imagePullSecrets: []
 # Global logger config applied to both Hub and Operator.
 # Controls local process logging (stdout/stderr).
 logging:
+  # The Git cache also uses this level: trace, debug, info, warn or error.
   level: "info"
   format: "json"
 serviceAccount:
@@ -839,6 +840,84 @@ operator:
   # script pods the operator creates at runtime, use
   # operator.scriptPodTopologySpreadConstraints above.
   topologySpreadConstraints: []
+# One Git cache pod shares downloads from your Git server across script pods.
+# Off by default. If the cache fails before any pack data arrives, the script
+# pod clones directly from the Git server.
+# Set enabled and routeClones to true or false without quotes.
+gitCache:
+  # Deploy the cache and its volume. Needs image.tag, allowedHosts and
+  # tls.secretName below.
+  enabled: false
+  # With the default Lunar 6.0.0 operator and init images, routeClones: true
+  # has no effect. To route clones, set enabled: true and set operator.image.tag
+  # and operator.initImage.tag to a Lunar release that includes Git cache
+  # routing for the cache's /v2/ URLs.
+  routeClones: false
+  # Seconds the cache may hold the first git fetch (1 to 45). The pod sends
+  # this as -o wait_ms=<milliseconds>. It allows up to 60 seconds for the
+  # first pack byte, including setup and the hold. The cache attempt has
+  # 2 minutes for shallow or 5 for base and full. A direct clone after
+  # a failure before that first byte gets a fresh 2 or 5 minutes.
+  waitSeconds: 30
+  # How many shallow downloads from each Git server can run at once while
+  # pods read commits as they arrive in an empty cache copy. A positive
+  # whole number.
+  coldDownloadsPerHost: 8
+  # Hostnames of the Git servers the cache may contact, as they appear in clone
+  # URLs, with the port (1 to 65535) if there is one.
+  # Only GitHub and GitLab are supported, including self-hosted ones.
+  # Example:
+  #   allowedHosts:
+  #     - github.com
+  #     - gitlab.example.com
+  allowedHosts: []
+  # Expire commits after 1 to 9999 days without use. The next clean drops
+  # their refs, or the whole copy if all requested commits expired. A day later,
+  # the following clean deletes unreachable data. In the full copy, data
+  # still reachable from a branch or tag stays.
+  # Off keeps commits until the cache needs space or restarts.
+  expireCommits:
+    enabled: true
+    afterDays: 3
+  # The cache's volume: a generic ephemeral volume, created and deleted with the
+  # pod. It holds source code, so use an encrypted StorageClass with
+  # reclaimPolicy: Delete. Exclude the PersistentVolumeClaims with the label
+  # app.kubernetes.io/component: git-cache from backups and snapshots. The disk
+  # itself doesn't have that label. When space runs low, the cache removes
+  # the least recently used copies first.
+  storage:
+    # Empty uses the cluster's default StorageClass.
+    className: ""
+    size: 30Gi
+  image:
+    repository: "ghcr.io/earthly/lunar-git-cache"
+    pullPolicy: IfNotPresent
+    # The cache has its own versions, so this is not a Lunar version. Required
+    # when the cache is enabled.
+    tag: ""
+  # Set the memory request and limit together, to at least 2Gi. Kubernetes rejects
+  # a limit that is lower than the request. The limit is required, and decides the
+  # largest repository that `base` and `full` clones can use the cache for: about
+  # 2.7 million Git objects with 2Gi, and 6 million with 4Gi.
+  resources:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  nodeSelector: {}
+  tolerations: []
+  # Empty uses the cluster's default priority, which the Hub, operator and Grafana
+  # have too. A class with a lower one lets them run first when a node is lost.
+  priorityClassName: ""
+  # Secret in the release namespace with the cache's certificate (tls.crt), its
+  # private key (tls.key) and the certificate authority script pods check it
+  # against (ca.crt). cert-manager writes these keys for a CA issuer. The
+  # certificate must be valid for
+  # `<fullname>-git-cache.<release-namespace>.svc.<clusterDomain>`.
+  tls:
+    secretName: ""
 grafana:
   # How Grafana is provided. One of:
   #   chart           — the chart runs a bundled stock Grafana pod and provisions

@@ -170,6 +170,15 @@ spec:
             - name: OPERATOR_SNIPPET_POD_TOPOLOGY_SPREAD_CONSTRAINTS
               value: {{ .Values.operator.scriptPodTopologySpreadConstraints | toJson | quote }}
             {{- end }}
+            {{- if (.Values.gitCache | default dict).routeClones }}
+            {{- /* The init container adds the /v2/ path and sends wait_ms on the first fetch. */}}
+            - name: OPERATOR_GIT_CACHE_URL
+              value: {{ printf "https://%s" (include "lunar.gitCacheHost" .) | quote }}
+            - name: OPERATOR_GIT_CACHE_WAIT_TIMEOUT
+              value: {{ printf "%ds" (int .Values.gitCache.waitSeconds) | quote }}
+            - name: OPERATOR_GIT_CACHE_CA_PATH
+              value: "/secrets/git-cache/ca.crt"
+            {{- end }}
             {{- with .Values.operator.extraEnv }}
               {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -177,6 +186,23 @@ spec:
           resources:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+          {{- if (.Values.gitCache | default dict).routeClones }}
+          volumeMounts:
+            - name: git-cache-ca
+              mountPath: /secrets/git-cache
+              readOnly: true
+          {{- end }}
+      {{- if (.Values.gitCache | default dict).routeClones }}
+      volumes:
+        - name: git-cache-ca
+          secret:
+            secretName: {{ .Values.gitCache.tls.secretName | quote }}
+            # The operator must start even when the certificate is missing.
+            optional: true
+            items:
+              - key: ca.crt
+                path: ca.crt
+      {{- end }}
       {{- with .Values.operator.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

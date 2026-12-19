@@ -1,0 +1,142 @@
+{{- include "lunar.validateGitCache" . -}}
+{{- if (.Values.gitCache | default dict).enabled -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "lunar.fullname" . }}-git-cache
+  labels:
+    {{- include "lunar.labels" . | nindent 4 }}
+    app.kubernetes.io/component: git-cache
+spec:
+  replicas: 1
+  # Never adds an extra pod, but the old one may still be shutting down when the
+  # new one starts. Unlike Recreate, Helm 3's --wait (--wait=legacy in Helm 4)
+  # doesn't fail the release when the cache can't start.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "lunar.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: git-cache
+  template:
+    metadata:
+      # No chart version here, so a chart upgrade alone keeps the pod and its cache.
+      labels:
+        {{- include "lunar.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: git-cache
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "lunar.fullname" . }}-git-cache
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # Lets the user above write to the volume and read the certificate.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: git-cache
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: "{{ .Values.gitCache.image.repository }}:{{ .Values.gitCache.image.tag }}"
+          imagePullPolicy: {{ .Values.gitCache.image.pullPolicy | quote }}
+          ports:
+            - containerPort: 8443
+              name: https
+            - containerPort: 8081
+              name: health
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: health
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: health
+            periodSeconds: 5
+            timeoutSeconds: 5
+          env:
+            - name: GIT_CACHE_LOG_LEVEL
+              value: {{ .Values.logging.level | quote }}
+            - name: GIT_CACHE_HEALTH_ADDR
+              value: ":8081"
+            - name: GIT_CACHE_LISTEN_ADDR
+              value: ":8443"
+            - name: GIT_CACHE_TLS_CERT_PATH
+              value: "/secrets/tls/tls.crt"
+            - name: GIT_CACHE_TLS_KEY_PATH
+              value: "/secrets/tls/tls.key"
+            - name: GIT_CACHE_DIR
+              value: "/var/cache/lunar-git-cache"
+            - name: GIT_CACHE_ALLOWED_HOSTS
+              value: {{ join "," .Values.gitCache.allowedHosts | quote }}
+            - name: GIT_CACHE_COLD_DOWNLOADS_PER_HOST
+              value: {{ .Values.gitCache.coldDownloadsPerHost | int64 | quote }}
+            # "0" keeps commits.
+            - name: GIT_CACHE_EXPIRE_COMMITS_AFTER
+              {{- if .Values.gitCache.expireCommits.enabled }}
+              value: {{ printf "%dh" (mul 24 .Values.gitCache.expireCommits.afterDays) | quote }}
+              {{- else }}
+              value: "0"
+              {{- end }}
+            - name: GIT_CACHE_MEMORY_BYTES
+              valueFrom:
+                resourceFieldRef:
+                  resource: limits.memory
+          resources:
+            {{- toYaml .Values.gitCache.resources | nindent 12 }}
+          volumeMounts:
+            - name: cache
+              mountPath: /var/cache/lunar-git-cache
+            - name: tls
+              mountPath: /secrets/tls
+              readOnly: true
+      volumes:
+        - name: cache
+          ephemeral:
+            volumeClaimTemplate:
+              metadata:
+                labels:
+                  {{- include "lunar.selectorLabels" . | nindent 18 }}
+                  app.kubernetes.io/component: git-cache
+              spec:
+                accessModes: ["ReadWriteOnce"]
+                {{- with .Values.gitCache.storage.className }}
+                storageClassName: {{ . | quote }}
+                {{- end }}
+                resources:
+                  requests:
+                    storage: {{ .Values.gitCache.storage.size | quote }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.gitCache.tls.secretName | quote }}
+            defaultMode: 0440
+            items:
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+      {{- with .Values.gitCache.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.gitCache.priorityClassName }}
+      priorityClassName: {{ . | quote }}
+      {{- end }}
+      {{- with .Values.gitCache.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}
