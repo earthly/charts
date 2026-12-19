@@ -1,0 +1,19 @@
+{{- if (.Values.gitCache | default dict).enabled -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "lunar.fullname" . }}-git-cache
+  labels:
+    {{- include "lunar.labels" . | nindent 4 }}
+    app.kubernetes.io/component: git-cache
+spec:
+  type: ClusterIP
+  ports:
+    - port: 443
+      targetPort: https
+      protocol: TCP
+      name: https
+  selector:
+    {{- include "lunar.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: git-cache
+{{- end }}

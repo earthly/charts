@@ -9,7 +9,22 @@ History starts at 1.0.0 (the snippet→script rename and ghcr.io
 switchover); earlier 0.x versions had no production users. For 0.x
 history see `git log -- charts/lunar/`.
 
-## [Unreleased]
+## [6.1.0]
+
+### Added
+
+- One optional Git cache pod shares downloads from your Git server across
+  script pods. `gitCache.enabled` deploys the cache, its
+  volume (30Gi by default), Service, ServiceAccount and NetworkPolicy, and needs
+  `gitCache.image.tag`, `gitCache.allowedHosts` and `gitCache.tls.secretName`.
+  With the default Lunar 6.0.0 operator and init images, `gitCache.routeClones: true`
+  has no effect. To send clones through the cache, set `operator.image.tag` and
+  `operator.initImage.tag` to a Lunar release that includes Git cache routing
+  for the cache's `/v2/` URLs. Both switches are off by default.
+  The cache can hold the first fetch for `gitCache.waitSeconds` (default 30).
+  If it fails before any pack data arrives, the script pod clones directly.
+  On images that support cold downloads, `gitCache.coldDownloadsPerHost`
+  limits them to 8 at a time per Git server by default.
 
 ## [6.0.0]
 

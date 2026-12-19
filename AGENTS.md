@@ -14,11 +14,23 @@ User-facing install/values docs live in `README.md`.
 
 ```bash
 python3 scripts/test-grafana-lifecycle.py
+python3 scripts/test-git-cache.py
 ```
 
 Needs `helm` and PyYAML (CI installs `PyYAML==6.0.3`). The `Chart tests`
-workflow runs it on pull requests that touch `charts/lunar/**`, the script or
+workflow runs both on pull requests that touch `charts/lunar/**`, the scripts or
 the workflow.
+
+After changing the Git cache templates, also run them in a throwaway kind
+cluster, on both Kubernetes versions. Each run takes 1 to 3 minutes and isn't
+part of CI:
+
+```bash
+python3 scripts/test-git-cache-kind.py
+python3 scripts/test-git-cache-kind.py --node-image kindest/node:v1.36.1
+```
+
+Needs `docker`, `helm`, `kind`, `kubectl` and `openssl`.
 
 ### Release flow
 
@@ -31,12 +43,13 @@ no-ops on the release index.
 1. A new Lunar version (`lunar-hub-vX.Y.Z`) is released from `earthly/lunar`.
 2. The `bump-and-pr.yml` workflow here is triggered (`workflow_dispatch`) with
    `version=X.Y.Z`.
-3. `bump-and-pr.yml` bumps `charts/lunar/Chart.yaml` `version` plus all the
-   `*.image.tag` fields in `values.yaml`, runs
-   `scripts/test-grafana-lifecycle.py` against the bumped chart, pushes a
-   `release/X.Y.Z` branch, opens a PR, and enables auto-merge (squash). The
-   test runs in the bump job because the PR is opened with `GITHUB_TOKEN`, so
-   the PR's own `Chart tests` run waits for a maintainer's "Approve and run".
+3. `bump-and-pr.yml` bumps `charts/lunar/Chart.yaml` `version` plus the Hub,
+   operator, init and sidecar image tags in `values.yaml`. Grafana and the Git
+   cache have their own versions, so their tags stay. It runs the chart test
+   scripts against the bumped chart, pushes a `release/X.Y.Z` branch, opens a
+   PR, and enables auto-merge (squash). The tests run in the bump job because
+   the PR is opened with `GITHUB_TOKEN`, so the PR's own `Chart tests` run waits
+   for a maintainer's "Approve and run".
 4. On merge to `main`, `release.yml` (the `Release Charts` workflow) runs
    `chart-releaser-action`, which packages the chart and publishes the tag
    (`lunar-X.Y.Z`) + GitHub Release.
@@ -91,10 +104,11 @@ Needs an authenticated `gh` and `awk`. Defaults to `$GITHUB_REPOSITORY`
 - **Workflow / tooling changes**: anything under `.github/workflows/` or
   `scripts/` — these aren't chart-versioned; track them in git history (the
   repo-level `CHANGELOG.md` is just an index, not a per-commit log).
-- **Any change to `charts/lunar/**`, `scripts/test-grafana-lifecycle.py` or
-  `.github/workflows/chart-tests.yml`**: the `Chart tests` workflow passes.
-  For the bot's commit on a `bump-and-pr.yml` release PR, the bump job's test
-  run counts; later pushes run `Chart tests` as usual.
+- **Any change to `charts/lunar/**`, `scripts/test-grafana-lifecycle.py`,
+  `scripts/test-git-cache.py` or `.github/workflows/chart-tests.yml`**: the
+  `Chart tests` workflow passes. For the bot's commit on a `bump-and-pr.yml`
+  release PR, the bump job's test run counts; later pushes run `Chart tests` as
+  usual.
 
 ## Conventions
 
@@ -131,6 +145,7 @@ charts/lunar/         # the lunar chart
   templates/          # k8s manifest templates (hub, operator, grafana, etc.)
   scripts/            # helper scripts shipped with the chart (e.g. create-github-app.sh)
 scripts/              # repo tooling, NOT shipped with the chart
+  test-*.py              # chart tests; git-cache-standin.py belongs to the kind one
   sync-release-notes.sh  # mirror CHANGELOG.md sections into GitHub release notes
 .github/workflows/    # CI: chart-releaser on main, bump-and-pr on dispatch
 .github/CODEOWNERS    # @dchw owns everything by default

@@ -643,6 +643,77 @@ Notes:
   yourself — with no Job to set it on, all it does is add that flag to the
   command `NOTES.txt` prints.
 
+### Git cache
+
+By default, every script pod clones from your Git server. With the Git cache, one pod in the release namespace fetches commits in batches and serves them to script pods.
+
+**With the default Lunar 6.0.0 operator and init images, `gitCache.routeClones: true` has no effect.** Script pods still clone directly, even when the cache is ready. Set both `operator.image.tag` and `operator.initImage.tag` to a Lunar release that includes Git cache routing for the cache's `/v2/` URLs.
+
+1. Create a Secret in the release namespace with a certificate for the cache's Service name, `<fullname>-git-cache.<namespace>.svc.cluster.local`, and the certificate authority that signed it. With cert-manager, a `Certificate` from a CA issuer writes all three keys. To create it by hand:
+
+   ```bash
+   kubectl -n lunar create secret generic lunar-git-cache-tls \
+     --type=kubernetes.io/tls \
+     --from-file=tls.crt --from-file=tls.key --from-file=ca.crt
+   ```
+
+2. Deploy the cache, and check that its pod becomes ready:
+
+   ```yaml
+   gitCache:
+     enabled: true
+     image:
+       tag: "<version>"
+     allowedHosts:
+       - github.com
+     tls:
+       secretName: lunar-git-cache-tls
+   ```
+
+3. Set `gitCache.routeClones: true` to send clones through the cache. To go back, set it to `false`.
+
+The chart gives the operator the cache's HTTPS address, the path to its CA certificate and the wait time. Script pods run `git fetch` against `/v2/<folder>/<host>/<path>.git`. The folder is `requested` for `shallow` and `full` for both `base` and `full`. The cache can hold the first fetch while it gets the commit and waits for resources. Only that fetch sends `gitCache.waitSeconds` in milliseconds, by default `-o wait_ms=30000`.
+
+The cache attempt has 2 minutes for `shallow` and 5 minutes for `base` and `full`, including the wait. If the cache fails before sending pack data, or if no pack data arrives within 60 seconds even with keepalives, the pod clones directly with a fresh 2 or 5 minutes. An interrupted download after pack data starts fails the pod. If a checkout from the cache has no merge base or default branch, the pod starts again directly, in the same clone mode.
+
+With cache images that support cold downloads, script pods can read a shallow commit as it arrives in an empty copy of the repository. Lower `gitCache.coldDownloadsPerHost` if many new repositories overload a Git server at once. Ordinary fetches and access checks do not count toward this limit.
+
+When you upgrade from a chart without `gitCache`, use `--reset-then-reuse-values` (Helm 3.14 or later) rather than `--reuse-values` to turn the cache on. Otherwise its default settings are missing, such as its memory limit, and the upgrade can fail.
+
+The cache's volume is created and deleted with its pod, so a restart starts with an empty cache. It holds source code, so use a StorageClass that is encrypted and has `reclaimPolicy: Delete`. With `Retain`, the disk and the source code on it are kept when the pod is gone. If you use a tool that backs up or snapshots volumes, exclude the PersistentVolumeClaims with the label `app.kubernetes.io/component: git-cache`. The PersistentVolume and the disk itself don't have that label.
+
+The chart also installs a NetworkPolicy that lets only the script namespace reach the cache over HTTPS. Port 8081 serves `/health`, `/ready` and `/metrics`, and stays open to the whole cluster. The policy has no effect unless your cluster's network plugin enforces NetworkPolicy.
+
+To collect metrics with Prometheus, scrape the port named `health` on the pod with the label `app.kubernetes.io/component: git-cache`. The chart doesn't create a ServiceMonitor or PodMonitor.
+
+With Helm 4, pass `--wait=legacy`, or `--wait` and `--rollback-on-failure` fail the release when the cache can't start.
+
+#### Choosing the volume size
+
+The volume should hold all the repositories that are in use at the same time, plus room for a second copy of the largest one, which the cache needs while it cleans up. It also keeps up to 1 GiB free.
+
+- **`shallow` clones need little:** the files of one commit, plus what changed in later ones.
+- **`base` and `full` clones need the repository's whole history,** in a separate copy.
+
+The volume is too small if the cache often stops downloads to make room, or removes repositories that are still in use. Those downloads are thrown away and started again, which adds load on the Git server. If that happens, increase `gitCache.storage.size`.
+
+By default, commits expire after 3 days without use. The cache cleans each copy at most once a day. The first clean after expiry drops the expired commits' refs, or removes the whole copy if all its requested commits expired. The following clean, a day later, deletes data that no ref reaches. In the full copy, branches and tags can still keep that data.
+
+If the volume uses XFS, its StorageClass needs `allocsize=64k` in `mountOptions`. Otherwise XFS reserves space ahead, and a large repository can look too big for the volume.
+
+#### Choosing the memory limit
+
+The limit decides the largest repository that `base` and `full` clones can use the cache for:
+
+| Memory limit | Largest repository for `base` and `full` clones |
+|--------------|-------------------------------------------------|
+| 2Gi | About 2.7 million Git objects |
+| 4Gi | About 6 million Git objects |
+
+Script pods clone larger repositories directly from the Git server. `shallow` clones don't have this limit. To count a repository's objects, run `git count-objects -v` in a full clone, and add up `count` and `in-pack`.
+
+Always set `gitCache.resources.requests.memory` and `gitCache.resources.limits.memory` together, to the same value, so that the node always has that memory for the cache. The minimum is 2Gi, which is the default; `2G` is less. Kubernetes rejects a limit that is lower than the request, so the release fails if you only lower the limit.
+
 ## Upgrading
 
 ```bash
@@ -678,7 +749,7 @@ Run `helm show values earthly/lunar` for the full, authoritative list. Defaults 
 | `nameOverride` | Override the chart name | `""` |
 | `fullnameOverride` | Override the full release name | `""` |
 | `clusterDomain` | Kubernetes cluster DNS domain. Override only if your cluster was provisioned with a non-default `--cluster-domain` | `cluster.local` |
-| `logging.level` | Log level (`debug`, `info`, `warn`, `error`) applied to both Hub and Operator | `info` |
+| `logging.level` | Log level (`trace`, `debug`, `info`, `warn`, `error`) for the Hub, Operator and Git cache. The cache treats `trace` as `debug` | `info` |
 | `logging.format` | Log format (`json` or `text`) applied to both Hub and Operator | `json` |
 | `imagePullSecrets` | Image pull secrets for all pods. The Hub also mounts each one (its `.dockerconfigjson` key, optional) so it can verify snippet images when it pulls a config | `[]` |
 | `serviceAccount.create` | Create a service account | `true` |
@@ -1030,6 +1101,33 @@ Operator logging uses the top-level global `logging.*` values. Tenant and teleme
 | `operator.podAnnotations` | Additional pod annotations | `{}` |
 | `operator.podSecurityContext` | Pod security context | `{}` |
 | `operator.securityContext` | Container security context | `{}` |
+
+</details>
+
+<details>
+<summary><strong>Git cache</strong></summary>
+
+One pod shares downloads from your Git server across script pods. Off by default. See [Git cache](#git-cache).
+
+| Key | Description | Default |
+|-----|-------------|---------|
+| `gitCache.enabled` | Deploy the cache and its volume. Requires `image.tag`, `allowedHosts` and `tls.secretName` | `false` |
+| `gitCache.routeClones` | Send script pods' clones through the cache. Requires `enabled` and [compatible operator and init images](#git-cache). Has no effect with the default 6.0.0 images | `false` |
+| `gitCache.waitSeconds` | Seconds the cache may hold the first `git fetch`, from 1 to 45 | `30` |
+| `gitCache.coldDownloadsPerHost` | Maximum concurrent [cold downloads](#git-cache) per Git server. Must be a positive integer. Cache images without cold downloads ignore it | `8` |
+| `gitCache.allowedHosts` | Hostnames of the Git servers the cache may contact, with the port (1 to 65535) if there is one. Only GitHub and GitLab are supported, including self-hosted ones | `[]` |
+| `gitCache.expireCommits.enabled` | Expire unused commits. Off keeps them until the cache needs space or restarts | `true` |
+| `gitCache.expireCommits.afterDays` | Days without use before a commit expires, from 1 to 9999. [Cleaning](#choosing-the-volume-size) only deletes data that no ref reaches | `3` |
+| `gitCache.storage.className` | StorageClass of the cache's volume. Empty uses the cluster's default. Use an encrypted one with `reclaimPolicy: Delete`, because the volume holds source code | `""` |
+| `gitCache.storage.size` | Size of the volume. When space runs low, the cache removes the least recently used copies first. See [Choosing the volume size](#choosing-the-volume-size) | `30Gi` |
+| `gitCache.image.repository` | Cache image | `ghcr.io/earthly/lunar-git-cache` |
+| `gitCache.image.tag` | Image tag. The cache has its own versions, so this is not a Lunar version | `""` |
+| `gitCache.image.pullPolicy` | Pull policy | `IfNotPresent` |
+| `gitCache.resources` | CPU/memory requests and limits. Set the memory request and limit together, to at least 2Gi. The memory limit is required. See [Choosing the memory limit](#choosing-the-memory-limit) | 1 CPU and 2Gi requested, limited to 2 CPUs and 2Gi |
+| `gitCache.nodeSelector` | Node selector | `{}` |
+| `gitCache.tolerations` | Tolerations | `[]` |
+| `gitCache.priorityClassName` | Priority class. Empty uses the cluster's default priority, which the Hub, operator and Grafana have too. A class with a lower one lets them run first when a node is lost | `""` |
+| `gitCache.tls.secretName` | Secret with the cache's certificate (`tls.crt`), its key (`tls.key`) and the certificate authority script pods check it against (`ca.crt`) | `""` |
 
 </details>
 

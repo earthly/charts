@@ -673,6 +673,75 @@ particular). Callers that need to honor a per-component override should do
 {{- end }}
 
 {{/*
+In-cluster FQDN of the git cache, which resolves from the script namespace too.
+*/}}
+{{- define "lunar.gitCacheHost" -}}
+{{- printf "%s-git-cache.%s.svc.%s" (include "lunar.fullname" .) .Release.Namespace .Values.clusterDomain -}}
+{{- end }}
+
+{{/*
+Fail fast when gitCache is misconfigured.
+*/}}
+{{- define "lunar.validateGitCache" -}}
+{{- $cache := .Values.gitCache | default dict -}}
+{{- range $switch := list "enabled" "routeClones" -}}
+{{- $value := index $cache $switch -}}
+{{- if and $cache (not (kindIs "bool" $value)) -}}
+{{- fail (printf "gitCache.%s must be true or false, without quotes (got %q)" $switch (toString $value)) -}}
+{{- end -}}
+{{- end -}}
+{{- if and $cache.routeClones (not $cache.enabled) -}}
+{{- fail "gitCache.routeClones needs gitCache.enabled: there is no cache to send clones to." -}}
+{{- end -}}
+{{- if $cache.enabled -}}
+{{- if not $cache.image.tag -}}
+{{- fail "gitCache.image.tag is required when gitCache.enabled is set. The cache has its own versions, so it does not follow the Lunar image tags." -}}
+{{- end -}}
+{{- if not $cache.tls.secretName -}}
+{{- fail (printf "gitCache.tls.secretName is required when gitCache.enabled is set. Create a Kubernetes secret with tls.crt, tls.key and ca.crt, for the hostname %s." (include "lunar.gitCacheHost" .)) -}}
+{{- end -}}
+{{- if not (dig "limits" "memory" "" ($cache.resources | default dict)) -}}
+{{- fail "gitCache.resources.limits.memory is required when gitCache.enabled is set. Use at least 2Gi, and set gitCache.resources.requests.memory to the same value." -}}
+{{- end -}}
+{{- if or (not $cache.allowedHosts) (not (kindIs "slice" $cache.allowedHosts)) -}}
+{{- fail "gitCache.allowedHosts is required when gitCache.enabled is set: a list of the Git servers the cache may contact, such as github.com." -}}
+{{- end -}}
+{{- range $cache.allowedHosts -}}
+{{- $parts := splitList ":" (toString .) -}}
+{{- $host := first $parts -}}
+{{- if or (contains ".." $host) (not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$" $host)) -}}
+{{- fail (printf "gitCache.allowedHosts: %q must be a hostname such as github.com, without a scheme or path" (toString .)) -}}
+{{- end -}}
+{{- if gt (len $parts) 1 -}}
+{{- $port := last $parts -}}
+{{- if or (gt (len $parts) 2) (not (regexMatch "^[1-9][0-9]{0,4}$" $port)) (gt (atoi $port) 65535) -}}
+{{- fail (printf "gitCache.allowedHosts: %q must have a port from 1 to 65535 without leading zeros" (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $level := get .Values.logging "level" | toString | lower -}}
+{{- if not (has $level (list "" "trace" "debug" "info" "warn" "error")) -}}
+{{- fail "logging.level must be trace, debug, info, warn or error when gitCache.enabled is set." -}}
+{{- end -}}
+{{- if not (regexMatch "^([1-9]|[1-3][0-9]|4[0-5])$" (toString $cache.waitSeconds)) -}}
+{{- fail (printf "gitCache.waitSeconds must be a whole number from 1 to 45 (got %q)" (toString $cache.waitSeconds)) -}}
+{{- end -}}
+{{- /* JSON keeps whole numbers in decimal even when Helm reads them as floats. */ -}}
+{{- $cold := $cache.coldDownloadsPerHost | toJson | trimAll "\"" -}}
+{{- if or (not (regexMatch "^[1-9][0-9]*$" $cold)) (le (int64 $cold) 0) -}}
+{{- fail (printf "gitCache.coldDownloadsPerHost must be a positive whole number (got %q)" $cold) -}}
+{{- end -}}
+{{- $expire := $cache.expireCommits | default dict -}}
+{{- if not (kindIs "bool" $expire.enabled) -}}
+{{- fail (printf "gitCache.expireCommits.enabled must be true or false, without quotes (got %q)" (toString $expire.enabled)) -}}
+{{- end -}}
+{{- if and $expire.enabled (not (regexMatch "^[1-9][0-9]{0,3}$" (toString $expire.afterDays))) -}}
+{{- fail (printf "gitCache.expireCommits.afterDays must be a whole number from 1 to 9999 (got %q). To keep commits, set gitCache.expireCommits.enabled to false." (toString $expire.afterDays)) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Reject chart 1.x ingress shape early with a migration message. Anyone
 upgrading from 1.x with their old values intact would otherwise get a
 cryptic render error or, worse, silently end up with no ingress at all.
