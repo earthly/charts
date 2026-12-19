@@ -684,6 +684,8 @@ The cache's volume is created and deleted with its pod, so a restart starts with
 
 The chart also installs a NetworkPolicy that lets only the script namespace reach the cache over HTTPS. Port 8081 serves `/health`, `/ready` and `/metrics`, and stays open to the whole cluster. The policy has no effect unless your cluster's network plugin enforces NetworkPolicy.
 
+The cache asks your Git server whether a login may read a repository, and remembers a yes for up to 5 minutes. **Before you give the name of a deleted repository to a different one, restart the cache's pod.** Otherwise someone with access to the new repository may be able to read old commits by their ID.
+
 To collect metrics with Prometheus, scrape the port named `health` on the pod with the label `app.kubernetes.io/component: git-cache`. The chart doesn't create a ServiceMonitor or PodMonitor.
 
 With Helm 4, pass `--wait=legacy`, or `--wait` and `--rollback-on-failure` fail the release when the cache can't start.
@@ -712,7 +714,7 @@ The limit decides the largest repository that `base` and `full` clones can use t
 
 Script pods clone larger repositories directly from the Git server. `shallow` clones don't have this limit. To count a repository's objects, run `git count-objects -v` in a full clone, and add up `count` and `in-pack`.
 
-Always set `gitCache.resources.requests.memory` and `gitCache.resources.limits.memory` together, to the same value, so that the node always has that memory for the cache. The minimum is 2Gi, which is the default; `2G` is less. Kubernetes rejects a limit that is lower than the request, so the release fails if you only lower the limit.
+Always set `gitCache.resources.requests.memory` and `gitCache.resources.limits.memory` together, to the same value, so that the node always has that memory for the cache. Don't go below 2Gi, which is the default. The chart doesn't check this, and `2G` is less than `2Gi`. Kubernetes rejects a limit that is lower than the request, so the release fails if you only lower the limit.
 
 ## Upgrading
 
