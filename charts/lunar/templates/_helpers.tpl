@@ -673,6 +673,180 @@ particular). Callers that need to honor a per-component override should do
 {{- end }}
 
 {{/*
+In-cluster FQDN of the git cache, which resolves from the script namespace too.
+*/}}
+{{- define "lunar.gitCacheHost" -}}
+{{- printf "%s-git-cache.%s.svc.%s" (include "lunar.fullname" .) .Release.Namespace .Values.clusterDomain -}}
+{{- end }}
+
+{{/* Minimum, maximum and cache environment suffix. First pack runs only in init. */}}
+{{- define "lunar.gitCacheLimits" -}}
+retryFirstSeconds: [1, 300, "RETRY_FIRST"]
+retryMaxSeconds: [1, 3600, "RETRY_MAX"]
+retryTooBigSeconds: [300, 604800, "RETRY_TOO_BIG"]
+retryLongMaxSeconds: [300, 604800, "RETRY_LONG_MAX"]
+keepWaitingSeconds: [60, 3600, "KEEP_WAITING"]
+accessReuseSeconds: [2, 900, "ACCESS_REUSE"]
+accessCheckSeconds: [1, 300, "ACCESS_CHECK_TIMEOUT"]
+upstreamSlots: [1, 256, "UPSTREAM_SLOTS"]
+servingSlots: [32, 256, "SERVING_SLOTS"]
+shallowSeconds: [60, 600, "SHALLOW_TIMEOUT"]
+fullSeconds: [60, 900, "FULL_TIMEOUT"]
+firstPackSeconds: [16, 600, ""]
+{{- end -}}
+
+{{/* One set of deadlines for the Hub, Operator and init. */}}
+{{- define "lunar.gitCacheTimeouts" -}}
+{{- $cache := .Values.gitCache | default dict -}}
+{{- if and $cache.enabled (kindIs "map" $cache.tuning) -}}
+{{- $t := $cache.tuning -}}
+{{- printf "%ds,%ds,%ds" (int $t.shallowSeconds) (int $t.fullSeconds) (int $t.firstPackSeconds) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The downward API rounds Kubernetes memory quantities up to whole bytes. */}}
+{{- define "lunar.validateGitCacheMemory" -}}
+{{- $scale := dict "n" 1e-9 "u" 1e-6 "m" 1e-3 "k" 1e3 "M" 1e6 "G" 1e9 "T" 1e12 "P" 1e15 "E" 1e18
+                   "Ki" 1024 "Mi" 1048576 "Gi" 1073741824 "Ti" 1099511627776 "Pi" 1125899906842624 "Ei" 1152921504606846976 -}}
+{{- $suffix := regexFind "[A-Za-z]+$" . -}}
+{{- $number := trimSuffix $suffix . -}}
+{{- if or (not (regexMatch "^[+]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+|[numkMGTPE]|[KMGTPE]i)?$" .)) (lt (ceil (mulf (float64 $number) (get $scale $suffix | default 1))) 33554432.0) -}}
+{{- fail (printf "gitCache.resources.limits.memory must be a Kubernetes quantity of at least 32Mi (got %q)" .) -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Fail fast when gitCache is misconfigured.
+*/}}
+{{- define "lunar.validateGitCache" -}}
+{{- $cache := .Values.gitCache | default dict -}}
+{{- range $switch := list "enabled" "routeClones" -}}
+{{- $value := index $cache $switch -}}
+{{- if and $cache (not (kindIs "bool" $value)) -}}
+{{- fail (printf "gitCache.%s must be true or false, without quotes (got %q)" $switch (toString $value)) -}}
+{{- end -}}
+{{- end -}}
+{{- range .Values.hub.extraEnv -}}
+{{- if has .name (list "HUB_GIT_CACHE_TIMEOUTS" "HUB_HUB_GIT_CACHE_TIMEOUTS") -}}
+{{- fail (printf "hub.extraEnv cannot set %s. Use gitCache.tuning" .name) -}}
+{{- end -}}
+{{- end -}}
+{{- range .Values.operator.extraEnv -}}
+{{- if has .name (list "OPERATOR_GIT_CACHE_URL" "OPERATOR_GIT_CACHE_TIMEOUTS" "OPERATOR_GIT_CACHE_WAIT_TIMEOUT") -}}
+{{- fail (printf "operator.extraEnv cannot set %s. Use gitCache.routeClones, gitCache.tuning and gitCache.waitSeconds" .name) -}}
+{{- end -}}
+{{- end -}}
+{{- if and $cache.routeClones (not $cache.enabled) -}}
+{{- fail "gitCache.routeClones needs gitCache.enabled: there is no cache to send clones to." -}}
+{{- end -}}
+{{- if $cache.enabled -}}
+{{- if gt (len (printf "%s-git-cache" (include "lunar.fullname" .))) 63 -}}
+{{- fail "The Git cache Service name exceeds 63 characters. Please shorten the release name or set fullnameOverride to at most 53 characters." -}}
+{{- end -}}
+{{- if not ($cache.image.tag | default "" | toString | trim) -}}
+{{- fail "gitCache.image.tag is required when gitCache.enabled is set. The cache has its own versions, so it does not follow the Lunar image tags." -}}
+{{- end -}}
+{{- $memory := dig "limits" "memory" "" ($cache.resources | default dict) -}}
+{{- if not $memory -}}
+{{- fail "gitCache.resources.limits.memory is required when gitCache.enabled is set. Use at least 2Gi, and set gitCache.resources.requests.memory to the same value." -}}
+{{- end -}}
+{{- include "lunar.validateGitCacheMemory" (toString $memory) -}}
+{{- if or (not $cache.allowedHosts) (not (kindIs "slice" $cache.allowedHosts)) -}}
+{{- fail "gitCache.allowedHosts is required when gitCache.enabled is set: a list of the Git servers the cache may contact, such as github.com." -}}
+{{- end -}}
+{{- range $cache.allowedHosts -}}
+{{- $parts := splitList ":" (toString .) -}}
+{{- $host := first $parts -}}
+{{- if gt (len $host) 253 -}}
+{{- fail (printf "gitCache.allowedHosts: %q exceeds 253 bytes without the port" $host) -}}
+{{- end -}}
+{{- range $label := splitList "." $host -}}
+{{- if not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$" $label) -}}
+{{- fail (printf "gitCache.allowedHosts: %q must be a hostname with labels of 1 to 63 letters, digits or hyphens, without leading or trailing hyphens" $host) -}}
+{{- end -}}
+{{- end -}}
+{{- if gt (len $parts) 1 -}}
+{{- $port := last $parts -}}
+{{- if or (gt (len $parts) 2) (not (regexMatch "^[1-9][0-9]{0,4}$" $port)) (gt (atoi $port) 65535) -}}
+{{- fail (printf "gitCache.allowedHosts: %q must have a port from 1 to 65535 without leading zeros" (toString .)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $level := get .Values.logging "level" | toString | lower -}}
+{{- if not (has $level (list "" "trace" "debug" "info" "warn" "error")) -}}
+{{- fail "logging.level must be trace, debug, info, warn or error when gitCache.enabled is set." -}}
+{{- end -}}
+{{- if not (regexMatch "^([1-9]|[1-3][0-9]|4[0-5])$" (toString $cache.waitSeconds)) -}}
+{{- fail (printf "gitCache.waitSeconds must be a whole number from 1 to 45 (got %q)" (toString $cache.waitSeconds)) -}}
+{{- end -}}
+{{- $stall := toString $cache.upstreamStallSeconds -}}
+{{- if or (not (regexMatch "^[1-9][0-9]{1,2}$" $stall)) (lt (atoi $stall) 30) (gt (atoi $stall) 300) -}}
+{{- fail (printf "gitCache.upstreamStallSeconds must be a whole number from 30 to 300 (got %q)" $stall) -}}
+{{- end -}}
+{{- $t := $cache.tuning -}}
+{{- if not (kindIs "map" $t) -}}
+{{- fail "gitCache.tuning must be a map" -}}
+{{- end -}}
+{{- $limits := include "lunar.gitCacheLimits" . | fromYaml -}}
+{{- range $key, $bounds := $limits -}}
+{{- $v := index $t $key | toString -}}
+{{- $min := int (index $bounds 0) -}}
+{{- $max := int (index $bounds 1) -}}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,5}$" $v)) (lt (atoi $v) $min) (gt (atoi $v) $max) -}}
+{{- fail (printf "gitCache.tuning.%s must be a whole number from %d to %d" $key $min $max) -}}
+{{- end -}}
+{{- end -}}
+{{- range $key, $_ := $t -}}
+{{- if not (hasKey $limits $key) -}}{{ fail (printf "unknown gitCache.tuning.%s" $key) }}{{- end -}}
+{{- end -}}
+{{- if gt (int $t.retryFirstSeconds) (int $t.retryMaxSeconds) -}}
+{{- fail "gitCache.tuning.retryFirstSeconds must not exceed retryMaxSeconds" -}}
+{{- end -}}
+{{- if gt (int $t.retryMaxSeconds) (int $t.retryTooBigSeconds) -}}
+{{- fail "gitCache.tuning.retryMaxSeconds must not exceed retryTooBigSeconds" -}}
+{{- end -}}
+{{- if gt (int $t.retryTooBigSeconds) (int $t.retryLongMaxSeconds) -}}
+{{- fail "gitCache.tuning.retryTooBigSeconds must not exceed retryLongMaxSeconds" -}}
+{{- end -}}
+{{- if gt (mul 2 $t.accessCheckSeconds) (int64 $t.accessReuseSeconds) -}}
+{{- fail "gitCache.tuning.accessCheckSeconds must not exceed half of accessReuseSeconds" -}}
+{{- end -}}
+{{- if gt (int $t.accessCheckSeconds) (int $stall) -}}
+{{- fail "gitCache.tuning.accessCheckSeconds must not exceed gitCache.upstreamStallSeconds" -}}
+{{- end -}}
+{{- if lt (int64 $t.firstPackSeconds) (add $cache.waitSeconds 15) -}}
+{{- fail "gitCache.tuning.firstPackSeconds must be at least gitCache.waitSeconds + 15" -}}
+{{- end -}}
+{{- range $attempt := list "shallowSeconds" "fullSeconds" -}}
+{{- if gt (int $t.firstPackSeconds) (int (index $t $attempt)) -}}
+{{- fail (printf "gitCache.tuning.firstPackSeconds must not exceed %s" $attempt) -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey $cache.storage "className" -}}
+{{- $class := $cache.storage.className -}}
+{{- if or (not (kindIs "string" $class)) (gt (len $class) 253) (and $class (not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" $class))) -}}
+{{- fail "gitCache.storage.className must be a valid StorageClass name or empty" -}}
+{{- end -}}
+{{- end -}}
+{{- /* JSON keeps whole numbers in decimal even when Helm reads them as floats. */ -}}
+{{- $cold := $cache.coldDownloadsPerHost | toJson | trimAll "\"" -}}
+{{- if or (not (regexMatch "^[1-9][0-9]*$" $cold)) (le (int64 $cold) 0) -}}
+{{- fail (printf "gitCache.coldDownloadsPerHost must be a positive whole number (got %q)" $cold) -}}
+{{- end -}}
+{{- if and (not (kindIs "string" $cache.coldDownloadsPerHost)) (ge (int64 $cold) (int64 9007199254740992)) -}}
+{{- fail "quote gitCache.coldDownloadsPerHost above 9007199254740991 to avoid rounding" -}}
+{{- end -}}
+{{- $expire := $cache.expireCommits | default dict -}}
+{{- if not (kindIs "bool" $expire.enabled) -}}
+{{- fail (printf "gitCache.expireCommits.enabled must be true or false, without quotes (got %q)" (toString $expire.enabled)) -}}
+{{- end -}}
+{{- if and $expire.enabled (not (regexMatch "^[1-9][0-9]{0,3}$" (toString $expire.afterDays))) -}}
+{{- fail (printf "gitCache.expireCommits.afterDays must be a whole number from 1 to 9999 (got %q). To disable age-based expiry, set gitCache.expireCommits.enabled to false." (toString $expire.afterDays)) -}}
+{{- end -}}
+{{- end -}}
+{{- end }}
+
+{{/*
 Reject chart 1.x ingress shape early with a migration message. Anyone
 upgrading from 1.x with their old values intact would otherwise get a
 cryptic render error or, worse, silently end up with no ingress at all.

@@ -64,6 +64,16 @@ Retrieve any of them with:
   kubectl -n {{ .Release.Namespace }} get secret <name> -o jsonpath='{.data.<key>}' | base64 -d
 {{- end }}
 
+{{- $gitCache := .Values.gitCache | default dict }}
+{{- if and $gitCache.enabled $gitCache.routeClones }}
+
+Git cache routing is on. Script pods send Git logins and receive source code
+over plain HTTP. We strongly recommend enforced network restrictions and a mesh
+that verifies the cache's identity with mutual TLS. Turn routing off if you can't
+trust the path or confirm repository access for all readers.
+See https://github.com/earthly/charts#git-cache
+{{- end }}
+
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 URLs wired by the chart:

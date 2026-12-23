@@ -11,6 +11,30 @@ history see `git log -- charts/lunar/`.
 
 ## [Unreleased]
 
+### Added
+
+- `gitCache.tuning` sets retry delays, pin queue time, access checks,
+  concurrency and checkout deadlines. The defaults keep existing budgets.
+  Access checks may allow a revoked login
+  for the reuse window, at most 15 minutes.
+- One optional Git cache pod shares downloads from your Git server across
+  script pods. `gitCache.enabled` deploys the cache, its
+  volume (30Gi by default), Service, ServiceAccount and NetworkPolicy, and needs
+  `gitCache.image.tag` and `gitCache.allowedHosts`. The Service name including
+  `-git-cache` must fit in 63 characters.
+  `gitCache.routeClones` sends clones through the cache. Both switches are off
+  by default. Check [repository access, the network path and image versions](https://github.com/earthly/charts#git-cache)
+  before routing. Script pods send Git logins and receive source code over
+  plain HTTP. We strongly recommend enforced network restrictions and a mesh
+  that verifies the cache's identity with mutual TLS.
+  The cache can hold the first fetch for `gitCache.waitSeconds` (default 30).
+  If it fails before any pack data arrives, the script pod clones directly.
+  `gitCache.coldDownloadsPerHost` limits first downloads of new repositories
+  to 8 at a time per Git server by default.
+  `gitCache.upstreamStallSeconds` sets the upstream stall window for ordinary
+  fetches and cold downloads (30 to 300 seconds, default 60).
+  Choose a volume performance profile with `gitCache.storage.className`.
+
 ## [6.0.0]
 
 ### Changed

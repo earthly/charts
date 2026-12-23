@@ -643,6 +643,119 @@ Notes:
   yourself — with no Job to set it on, all it does is add that flag to the
   command `NOTES.txt` prints.
 
+### Git cache
+
+By default, every script pod clones from your Git server. The optional Git cache runs in one pod in the release namespace. It batches requests and can share a download among script pods.
+
+Routing requires operator and init images (`operator.image.tag` and `operator.initImage.tag`) that support the cache's `/v2/` URLs. With clone admission enabled, also use a Hub version that grants time for both a cache attempt and a direct clone. With a shorter permit, init clones directly.
+
+**Keep routing off unless you trust the path from script pods to the cache.** The Lunar client sends Git logins and receives source code over plain HTTP. We strongly recommend both protections below.
+
+- **Enforce network restrictions** to limit who can reach and disrupt the cache. The Service forwards port 80 to 8080. The chart's NetworkPolicy allows the entire script namespace on 8080 and everyone on 8081 (`/health`, `/ready` and `/metrics`). Other policies can allow more traffic. Check effective access and who controls matching pods, Service endpoints and DNS.
+- **Use authenticated TLS** to protect Git logins and source code and prevent tampering with branch and tag tips. The current client supports only HTTP, so use a service mesh that enforces mutual TLS and verifies the cache's workload identity.
+
+**Check the routing conditions for every repository on each host in `gitCache.allowedHosts`.** Use only trusted Git hosts. Every reader, including anonymous readers, must be allowed to read every cached object for that repository name. Check old commits, hidden refs, forks and names that differ only in case. Keep routing off if you can't confirm this for every repository.
+
+The cache can check a different commit from the requested one and reuse the login check for `gitCache.tuning.accessReuseSeconds` from its start (default 5 minutes). A revoked login can keep access for that window, capped at 15 minutes. Before reusing a repository name, changing access policy or revoking access urgently, stop routing and drain running and pending checkouts. Retire every old cache pod and volume before resuming. A rollout can overlap a terminating pod.
+
+1. Check that a secret in `imagePullSecrets` can pull `ghcr.io/earthly/lunar-git-cache`. Pin the release tag (without the leading `v`) to its verified multi-platform index digest. Deploy with routing off and wait for the cache pod to become ready.
+
+   ```yaml
+   gitCache:
+     enabled: true
+     image:
+       tag: "<version>@sha256:<index-digest>"
+     allowedHosts:
+       - github.com
+   ```
+
+2. Set `gitCache.routeClones: true` to send clones through the cache. To go back, set it to `false`.
+
+The chart gives the operator the cache's HTTP address and the wait time. Script pods run `git fetch` against `/v2/<folder>/<host>/<path>.git`. The folder is `requested` for `shallow` and `full` for both `base` and `full`. The cache can hold the first fetch while it gets the commit and waits for resources. Only that fetch sends `gitCache.waitSeconds` in milliseconds, by default `-o wait_ms=30000`.
+
+By default the cache attempt has 2 minutes for `shallow` and 5 minutes for `base` and `full`, including the wait. If the cache fails before sending pack data, or if no pack data arrives within `gitCache.tuning.firstPackSeconds` (default 60) even with keepalives, the pod clones directly with a fresh attempt of the same length as the cache attempt. An interrupted download after pack data starts fails the pod, and Lunar retries the job. From the third attempt on, the pod clones directly. If a checkout from the cache has no merge base or default branch, the pod starts again directly, in the same clone mode.
+
+If `lunar_git_cache_fill_late_pods_total` rises and healthy fills finish just after the hold, consider raising `gitCache.waitSeconds` (1 to 45). Longer holds delay fallback.
+
+For a Git server that takes a long time to prepare a pack, check `lunar_git_cache_fetches_total` and `lunar_git_cache_cold_downloads_total` for both `failed` and `timed_out`. Compare with server timings before raising `gitCache.upstreamStallSeconds` (30 to 300, default 60). Git allows that long below 1 byte/s. Cold downloads allow that long for response headers and each network read. Dial and TLS handshake each keep 60 seconds. A longer window can help later pods, but ties up resources. This leaves the separate access check and first-pack deadlines unchanged.
+
+**Tuning.** Set whole numbers under `gitCache.tuning`. The [values reference](#values-reference) lists the defaults. Short retries double from `retryFirstSeconds` to `retryMaxSeconds`. Keep `retryMaxSeconds ≤ retryTooBigSeconds ≤ retryLongMaxSeconds`. Both long delays have a five-minute floor to limit repeated large downloads. Too many retries can overload a failing Git server. Watch `lunar_git_cache_fetches_total` and `lunar_git_cache_oldest_waiting_commit_seconds` before extending delays beyond the queued pin lifetime. Access checks include the slot wait. Keep `accessCheckSeconds` within `gitCache.upstreamStallSeconds` and at most half of `accessReuseSeconds` so even a slow success is reusable. Initial full fetches and cold streams have separate pools.
+
+Keep `firstPackSeconds` at least 15 seconds above `gitCache.waitSeconds` and within both `shallowSeconds` and `fullSeconds`. The margin preserves the setup allowance at the longest hold with the default deadline. Dialing, login and preparation can still use it up. Compare `lunar_git_cache_first_pack_byte_seconds` plus setup time and `lunar_git_cache_download_seconds` with the deadlines. The chart gives the same attempt limits to the cache, Hub and Operator. The Hub budgets for the cache and a fresh retry. The Operator passes the limits and first-pack wait to init. Direct-only pods keep their usual limits.
+
+Use the chart fields for cache routing and deadlines. The chart reserves the corresponding Hub and Operator names in `extraEnv`.
+
+Script pods can read a shallow commit as it arrives in an empty copy of the repository (a cold download). Lower `gitCache.coldDownloadsPerHost` if many new repositories overload a Git server at once. Ordinary fetches and access checks do not count toward this limit. Raise it only if `lunar_git_cache_cold_downloads_not_started_total{reason="no_slot"}` rises alongside timeouts and the Git server has capacity. Quote limits above `9007199254740991` in YAML to preserve the exact integer.
+
+The cache's volume is created and deleted with its pod, so a restart starts with an empty cache. It holds source code, so use a StorageClass that is encrypted and has `reclaimPolicy: Delete`. With `Retain`, the disk and the source code on it are kept when the pod is gone. If you use a tool that backs up or snapshots volumes, exclude the PersistentVolumeClaims with the label `app.kubernetes.io/component: git-cache`. The PersistentVolume and the disk itself don't have that label.
+
+To collect metrics with Prometheus, scrape the port named `health` on the pod with the label `app.kubernetes.io/component: git-cache`. The chart doesn't create a ServiceMonitor or PodMonitor.
+
+With Helm 4, pass `--wait=legacy`, or `--wait` and `--rollback-on-failure` fail the release when the cache can't start.
+
+#### Choosing the StorageClass
+
+Leave `gitCache.storage.className` empty for the cluster default or name an encrypted class you provision separately. On AWS, a starting point for a dedicated [EBS CSI StorageClass](https://github.com/kubernetes-sigs/aws-ebs-csi-driver/blob/master/docs/parameters.md) is `ebs.csi.aws.com` with `WaitForFirstConsumer`, `Delete` and these parameters.
+
+```yaml
+parameters:
+  type: gp3
+  encrypted: "true"
+  throughput: "500"
+  iops: "3000"
+```
+
+Large spool writes can saturate the disk and make small first fetches queue.
+
+In our mixed load test, jobs arrived over 30 minutes. Each of four large repos received 60 pushes, with one job per push. Each large job had a 3% chance of requesting full history. In each run, 4 of 240 large jobs requested it. All four exceeded the cache's memory budget and timed out going direct.
+
+Small jobs arrived at three per second, 5,400 per run. Each job had a 5% chance of checking out files. The table shows elapsed time for small jobs, including direct fallbacks.
+
+We used Docker on a Mac. Each capped run limited reads and writes separately. Each direction got 3,000 IOPS and the throughput shown below. The uncapped run had no throughput or IOPS limit.
+
+| Throughput | Small-job p50 | p95 | p99 | Within 1 s |
+|---|---|---|---|---|
+| 125 MiB/s | 0.25 s | 11.98 s | 22.67 s | 61.6% |
+| 250 MiB/s | 0.08 s | 2.39 s | 4.71 s | 86.4% |
+| 500 MiB/s | 0.07 s | 0.57 s | 1.82 s | 97.9% |
+| Uncapped | 0.07 s | 0.21 s | 0.82 s | 99.2% |
+
+Small-job p95 fell to 0.57 s without raising the 3,000 IOPS limit per direction. We didn't measure IOPS. At 500 MiB/s, the p95 wait at the pod was 0.50 s. This wait includes setup and ends at the first pack signal or an earlier failure. `lunar_git_cache_first_pack_byte_seconds` measures only the time from the first fetch POST to the first write of pack data.
+
+We sampled resource use through retries. Git server CPU use barely changed across speeds. The whole Git server container used 893–939 CPU seconds over about 41 minutes per run. At 500 MiB/s, cache writes reached 350 MB/s at p95 and peaked at 629 MB/s.
+
+On this Mac, some disk syncs took several seconds, often at 30-second intervals, even with Docker limits removed. We didn't test EBS.
+
+At about $0.04 per extra MiB/s-month, 500 MiB/s adds about $15 per volume per month over the included 125 MiB/s. Check [regional pricing](https://aws.amazon.com/ebs/pricing/).
+
+A single volume needs headroom for the sum of reads and writes. Consider less throughput only for small fleets with few large repositories. Raise it if small pods wait seconds for the first byte while writes hit the cap. Check the volume's limits, [volume metrics](https://docs.aws.amazon.com/ebs/latest/userguide/using_cloudwatch_ebs.html) and the node's EBS limits before buying more throughput or IOPS. Additional [gp3 performance](https://docs.aws.amazon.com/ebs/latest/userguide/general-purpose.html) depends on volume size and provisioned IOPS.
+
+#### Choosing the volume size
+
+The volume should hold all the repositories that are in use at the same time, plus room for a second copy of the largest one, which the cache needs while it cleans up. It also keeps up to 1 GiB free.
+
+- **`shallow` clones need little:** the files of one commit, plus what changed in later ones.
+- **`base` and `full` clones need the repository's whole history,** in a separate copy.
+
+The volume is too small if the cache often stops downloads to make room, or removes repositories that are still in use. Those downloads are thrown away and started again, which adds load on the Git server. If that happens, increase `gitCache.storage.size`.
+
+By default, commits expire after 3 days without use. Cleaning drops expired commits' refs or removes the whole copy if all requested commits expired. A later successful clean can reclaim unreachable objects. Branches and tags can still keep objects reachable. There is no erasure deadline. Setting `gitCache.expireCommits.enabled: false` disables only age-based expiry.
+
+If the volume uses XFS, its StorageClass needs `allocsize=64k` in `mountOptions`. Otherwise XFS reserves space ahead, and a large repository can look too big for the volume.
+
+#### Choosing the memory limit
+
+The chart and cache require a memory limit of at least `32Mi`. Use at least `2Gi` in operation. The limit decides which repositories can use the cache for `base` and `full` clones.
+
+| Memory limit | Largest repository for `base` and `full` clones |
+|--------------|-------------------------------------------------|
+| 2Gi | About 2.7 million Git objects |
+| 4Gi | About 6 million Git objects |
+
+Script pods clone larger repositories directly from the Git server. `shallow` clones don't have this limit. To count a repository's objects, run `git count-objects -v` in a full clone, and add up `count` and `in-pack`.
+
+Set `gitCache.resources.requests.memory` and `gitCache.resources.limits.memory` to the same value. Use at least 2 GiB (`2Gi`, the default) in operation. The chart doesn't enforce this minimum, and `2G` is less than `2Gi`. The cache checks only for 32 MiB at startup. Kubernetes rejects a limit below the request, so the release fails if you only lower the limit.
+
 ## Upgrading
 
 ```bash
@@ -678,7 +791,7 @@ Run `helm show values earthly/lunar` for the full, authoritative list. Defaults 
 | `nameOverride` | Override the chart name | `""` |
 | `fullnameOverride` | Override the full release name | `""` |
 | `clusterDomain` | Kubernetes cluster DNS domain. Override only if your cluster was provisioned with a non-default `--cluster-domain` | `cluster.local` |
-| `logging.level` | Log level (`debug`, `info`, `warn`, `error`) applied to both Hub and Operator | `info` |
+| `logging.level` | Log level (`trace`, `debug`, `info`, `warn`, `error`) for the Hub, Operator and Git cache. The cache treats `trace` as `debug` | `info` |
 | `logging.format` | Log format (`json` or `text`) applied to both Hub and Operator | `json` |
 | `imagePullSecrets` | Image pull secrets for all pods. The Hub also mounts each one (its `.dockerconfigjson` key, optional) so it can verify snippet images when it pulls a config | `[]` |
 | `serviceAccount.create` | Create a service account | `true` |
@@ -1030,6 +1143,45 @@ Operator logging uses the top-level global `logging.*` values. Tenant and teleme
 | `operator.podAnnotations` | Additional pod annotations | `{}` |
 | `operator.podSecurityContext` | Pod security context | `{}` |
 | `operator.securityContext` | Container security context | `{}` |
+
+</details>
+
+<details>
+<summary><strong>Git cache</strong></summary>
+
+One pod shares downloads from your Git server across script pods. Off by default. See [Git cache](#git-cache).
+
+| Key | Description | Default |
+|-----|-------------|---------|
+| `gitCache.enabled` | Deploy the cache and its volume. Requires `image.tag`, `allowedHosts` and a full name of at most 53 characters before `-git-cache` | `false` |
+| `gitCache.routeClones` | Send script pods' clones through the cache. Requires `enabled`. Check [repository access, the network path and image versions](#git-cache) first | `false` |
+| `gitCache.waitSeconds` | Seconds the cache may hold the first `git fetch`, from 1 to 45 | `30` |
+| `gitCache.upstreamStallSeconds` | Whole seconds allowed below 1 byte/s in git, or for headers and each read on cold downloads, from 30 to 300. Leaves pod deadlines unchanged | `60` |
+| `gitCache.tuning.retryFirstSeconds` | First retry delay after a short fetch failure (1–300 seconds) | `5` |
+| `gitCache.tuning.retryMaxSeconds` | Cap on doubling short delays (1–3600 seconds) | `120` |
+| `gitCache.tuning.retryTooBigSeconds` | Initial long delay for a copy too large to fit (300–604800 seconds) | `3600` |
+| `gitCache.tuning.retryLongMaxSeconds` | Cap on long delays and how long the cache remembers them after retry eligibility (300–604800 seconds) | `86400` |
+| `gitCache.tuning.keepWaitingSeconds` | Keep queued pins after the last request and limit each pending request (60–3600 seconds) | `300` |
+| `gitCache.tuning.accessReuseSeconds` | Reuse a login check from its start, including time in the queue (2–900 seconds) | `300` |
+| `gitCache.tuning.accessCheckSeconds` | Access check including the wait for an upstream slot (1–300 seconds) | `30` |
+| `gitCache.tuning.upstreamSlots` | Global slots for ordinary fetches and access checks (1–256) | `40` |
+| `gitCache.tuning.servingSlots` | Serving slots across all repos, half per repo and a quarter per full copy, rounded down (32–256). The cache's randomized checkout tests run at the default, so you can only raise the limit | `32` |
+| `gitCache.tuning.shallowSeconds` | Each shallow attempt, with twice this time for a shared writer (60–600 seconds) | `120` |
+| `gitCache.tuning.fullSeconds` | Each base or full attempt, full grant and moved-tip window (60–900 seconds) | `300` |
+| `gitCache.tuning.firstPackSeconds` | Wait in init for the first pack byte, including setup (16–600 seconds) | `60` |
+| `gitCache.coldDownloadsPerHost` | Maximum concurrent [cold downloads](#git-cache) per Git server. Must be a positive integer | `8` |
+| `gitCache.allowedHosts` | Hostnames of the Git servers the cache may contact, with the port (1 to 65535) if there is one. Only GitHub and GitLab are supported, including self-hosted ones | `[]` |
+| `gitCache.expireCommits.enabled` | Control age-based expiry only. The cache can still evict commits when this is off | `true` |
+| `gitCache.expireCommits.afterDays` | Days without use before a commit expires, from 1 to 9999. [Cleaning](#choosing-the-volume-size) has no erasure deadline | `3` |
+| `gitCache.storage.className` | [StorageClass](#choosing-the-storageclass) of the cache's volume. Empty uses the cluster's default. Use an encrypted one with `reclaimPolicy: Delete`, because the volume holds source code | `""` |
+| `gitCache.storage.size` | Size of the volume. When space runs low, the cache removes the least recently used copies first. See [Choosing the volume size](#choosing-the-volume-size) | `30Gi` |
+| `gitCache.image.repository` | Cache image | `ghcr.io/earthly/lunar-git-cache` |
+| `gitCache.image.tag` | Cache release tag with a verified index digest, such as `<version>@sha256:<index-digest>`. Required when enabled | `""` |
+| `gitCache.image.pullPolicy` | Pull policy | `IfNotPresent` |
+| `gitCache.resources` | CPU/memory requests and limits. Match the request to the required memory limit (32Mi minimum, 2Gi or more recommended). See [Choosing the memory limit](#choosing-the-memory-limit) | 1 CPU and 2Gi requested, limited to 2 CPUs and 2Gi |
+| `gitCache.nodeSelector` | Node selector | `{}` |
+| `gitCache.tolerations` | Tolerations | `[]` |
+| `gitCache.priorityClassName` | Priority class. Empty uses the cluster's default priority, which the Hub, operator and Grafana have too. A class with a lower one lets them run first when a node is lost | `""` |
 
 </details>
 

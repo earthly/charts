@@ -211,6 +211,10 @@ spec:
                   name: {{ .secrets.policy.secretName }}
                   key: {{ .secrets.policy.secretKey }}
             {{- end }}
+            {{- with include "lunar.gitCacheTimeouts" $ }}
+            - name: HUB_GIT_CACHE_TIMEOUTS
+              value: {{ . | quote }}
+            {{- end }}
             - name: HUB_LOG_LEVEL
               value: {{ $.Values.logging.level | quote }}
             - name: HUB_LOG_FORMAT

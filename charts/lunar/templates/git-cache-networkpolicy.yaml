@@ -1,0 +1,30 @@
+{{- /*
+Allows the script namespace on the Git port and all sources on the health
+port. Other policies can allow more traffic.
+*/}}
+{{- if (.Values.gitCache | default dict).enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "lunar.fullname" . }}-git-cache
+  labels:
+    {{- include "lunar.labels" . | nindent 4 }}
+    app.kubernetes.io/component: git-cache
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "lunar.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: git-cache
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "lunar.scriptNamespace" . }}
+      ports:
+        - port: 8080
+          protocol: TCP
+    - ports:
+        - port: 8081
+          protocol: TCP
+{{- end }}
