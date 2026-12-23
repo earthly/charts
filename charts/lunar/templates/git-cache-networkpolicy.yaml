@@ -1,0 +1,52 @@
+{{- $cache := .Values.gitCache | default dict }}
+{{- if $cache.enabled }}
+{{- $policy := $cache.networkPolicy }}
+{{- include "lunar.validateGitCacheNetworkPolicy" $policy }}
+{{- if $policy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "lunar.fullname" . }}-git-cache
+  labels:
+    {{- include "lunar.labels" . | nindent 4 }}
+    app.kubernetes.io/component: git-cache
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "lunar.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: git-cache
+  policyTypes: ["Ingress"{{ if $policy.egress.enabled }}, "Egress"{{ end }}]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "lunar.scriptNamespace" . | quote }}
+      ports:
+        - port: http
+          protocol: TCP
+    - ports:
+        - port: health
+          protocol: TCP
+      {{- with $policy.metricsFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if $policy.egress.enabled }}
+  egress:
+    - to:
+        {{- toYaml $policy.egress.dns | nindent 8 }}
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        {{- toYaml $policy.egress.to | nindent 8 }}
+      ports:
+        {{- range $policy.egress.ports }}
+        - port: {{ . }}
+          protocol: TCP
+        {{- end }}
+  {{- end }}
+{{- end }}
+{{- end }}
