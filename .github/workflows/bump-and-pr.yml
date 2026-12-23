@@ -43,6 +43,7 @@ jobs:
         run: |
           python3 -m pip install PyYAML==6.0.3
           python3 scripts/test-grafana-lifecycle.py
+          python3 scripts/test-git-cache.py
 
       - name: Push release branch and open PR
         env:

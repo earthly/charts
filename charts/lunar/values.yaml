@@ -10,6 +10,7 @@ imagePullSecrets: []
 # Global logger config applied to both Hub and Operator.
 # Controls local process logging (stdout/stderr).
 logging:
+  # The Git cache also uses this level: trace, debug, info, warn or error.
   level: "info"
   format: "json"
 serviceAccount:
@@ -839,6 +840,238 @@ operator:
   # script pods the operator creates at runtime, use
   # operator.scriptPodTopologySpreadConstraints above.
   topologySpreadConstraints: []
+# One Git cache pod shares downloads from your Git server across script pods.
+# Off by default. If the cache fails before any pack data arrives, the script
+# pod clones directly from the Git server.
+# Script pods send Git logins and receive source code over plain HTTP.
+# We strongly recommend enforced network restrictions and a mesh that
+# verifies the cache's identity with mutual TLS.
+# See https://github.com/earthly/charts#git-cache before deploying the cache.
+# Set enabled and routeClones to true or false without quotes.
+gitCache:
+  # Off to avoid provisioning a volume before you choose trusted hosts.
+  # Deploy the cache and its volume. Needs image.tag and allowedHosts below.
+  # The full name before the Service's -git-cache suffix can be at most 53 characters.
+  enabled: false
+  # Any client that can reach the Service can use it even with routing off.
+  # Check repository access before enabling the cache. Keep routing off
+  # unless you trust the path from script pods to the cache.
+  # Needs enabled: true and operator and init images that support cache
+  # URLs starting with /shallow/ and /full/.
+  # With clone admission, the Hub must allow time for both attempts.
+  routeClones: false
+  # Has no effect unless the CNI enforces NetworkPolicy. On EKS, turn on
+  # enableNetworkPolicy in the VPC CNI add-on. The Service and container
+  # ports must have the same name and number for the EKS VPC CNI.
+  networkPolicy:
+    # Allow the script namespace on http (TCP 8010).
+    enabled: false
+    # Peers for health and metrics on health (TCP 8011). [] allows all.
+    # If the CNI filters node traffic, allow kubelet probes here too.
+    metricsFrom: []
+    egress:
+      # Requires networkPolicy.enabled. Allow DNS and Git traffic below.
+      enabled: false
+      # DNS peers for UDP and TCP 53. Change for NodeLocal DNSCache or
+      # another resolver.
+      dns:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      # Include any custom HTTPS ports used by allowedHosts or a proxy.
+      ports: [443]
+      # Includes private ranges. In-cluster services on 443 may remain
+      # reachable depending on how the CNI matches pod and Service IPs
+      # against ipBlock. Narrow to known Git CIDRs. For an in-cluster Git
+      # server or proxy, combine namespaceSelector and podSelector in one
+      # peer and set ports to the pod's listening port. Replacing this list
+      # also replaces the instance metadata exclusions.
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: ["169.254.169.254/32"]
+        - ipBlock:
+            cidr: "::/0"
+            except: ["fd00:ec2::254/128"]
+  # Hold the first git fetch for 1 to 45 whole seconds. At 30, half the
+  # pod's default 60 seconds to first pack data remains for setup and preparation.
+  # A short hold sends more pods direct. A long one delays fallback.
+  # Raise it if lunar_git_cache_fill_late_clients_total grows and successful
+  # fills finish just after the hold.
+  waitSeconds: 30
+  # Whole seconds (30 to 300) below 1 byte/s in git, or waiting for headers
+  # or each network read on a cold download. One minute allows slow pack
+  # preparation. Shorter windows can cut healthy downloads. Longer ones tie
+  # up slots. Compare failed and timed_out results in lunar_git_cache_fetches_total
+  # and lunar_git_cache_cold_downloads_total with Git server timings.
+  # This does not extend the pod's wait or its first-pack deadline.
+  upstreamStallSeconds: 60
+  # Concurrent cold shallow downloads per Git server (positive integer).
+  # Eight lets several new repositories start together while limiting load.
+  # Quote limits above 9007199254740991 to preserve the exact integer.
+  # Too many can overload the server. Too few divert work to ordinary fetches.
+  # Raise only with spare capacity and timeouts alongside increases in
+  # lunar_git_cache_cold_downloads_not_started_total{reason="no_slot"}.
+  coldDownloadsPerHost: 8
+  # Whole seconds except for slot counts. Keep retries in this order.
+  # retryFirstSeconds <= retryMaxSeconds <= retryTooBigSeconds <= retryLongMaxSeconds.
+  tuning:
+    # First retry after a short fetch failure (1–300). Five seconds dampens
+    # transient errors. Less can hammer Git, more can miss a pending fetch.
+    # Watch failed lunar_git_cache_fetches_total and successful retries.
+    retryFirstSeconds: 5
+    # Cap on doubled short delays (1–3600). Two minutes bounds retry traffic
+    # while a pin is still queued. Lower values repeat failures, higher ones
+    # slow recovery. Check lunar_git_cache_fetches_total during outages.
+    retryMaxSeconds: 120
+    # Initial delay for a copy too large to fit (300–604800). One hour gives
+    # the cache time to free space. Too short wastes downloads, too long
+    # delays reuse. Both long delays have a five-minute floor.
+    # Check too_big_for_volume and too_big_for_memory in lunar_git_cache_fetches_total.
+    retryTooBigSeconds: 3600
+    # Cap on long delays and how long to remember them from the time a
+    # retry becomes eligible (300–604800). A day limits expensive failures.
+    # Short delays risk repeated large fetches. Long delays slow recovery.
+    # Compare lunar_git_cache_fetch_seconds with failures.
+    retryLongMaxSeconds: 86400
+    # Keep queued pins after last demand and limit each pending request
+    # (60–3600). At most 10 times retryMaxSeconds to bound retries after
+    # clients leave. Five minutes allows a retry after a short failure. Watch
+    # lunar_git_cache_oldest_waiting_commit_seconds.
+    keepWaitingSeconds: 300
+    # Reuse access checks from their start (2–900). Five minutes shares a
+    # check across a burst. Less increases lunar_git_cache_access_checks_total.
+    # A revoked login may retain access for this window, capped at 15 minutes.
+    accessReuseSeconds: 300
+    # Access check including the upstream slot wait (1–300). Thirty seconds
+    # allows queueing even when Git sends files with the commit. One test
+    # without filtering took 3.3 to 7.9 seconds per check. Too short sends
+    # pods direct, too long ties up slots. Check lunar_git_cache_access_check_seconds.
+    # Limit to half of accessReuseSeconds so a slow success still counts.
+    # Must also fit upstreamStallSeconds.
+    accessCheckSeconds: 30
+    # Shared slots for ordinary fetches and access checks (1–256). At 40,
+    # 32 fetches leave room for eight checks. None are reserved. At one,
+    # a slow fetch can block all checks. Too many overload Git. Compare
+    # lunar_git_cache_access_check_seconds with Git server latency.
+    # Cold downloads and initial full fills are separate.
+    upstreamSlots: 40
+    # Concurrent downloads (32–256). The cache's randomized checkout tests
+    # run at the default, and smaller pools make their known test-harness
+    # hang more frequent, so 32 is also the minimum. You can raise it.
+    # A repo gets half and its full copy a quarter, rounded down. Abandoned
+    # full checkouts hold slots until fullSeconds. If busy replies rise,
+    # check lunar_git_cache_admission_waits_total{resource="slot"}.
+    # More slots can exhaust memory or disk bandwidth.
+    servingSlots: 32
+    # Shallow attempt and fresh direct retry, each (60–600). Two minutes
+    # allows a short transfer after first pack. Too little cuts healthy reads,
+    # too much ties up slots and permits. Shared writers get twice this limit.
+    # Check lunar_git_cache_download_seconds for shallow copies.
+    shallowSeconds: 120
+    # Base or full attempt and fresh direct retry, each (60–900). Five minutes
+    # allows deepening. Too little cuts large transfers, too much holds permits,
+    # grants and moved tips longer. Check lunar_git_cache_download_seconds for full copies.
+    fullSeconds: 300
+    # Pod wait for first pack, including setup (16–600). One minute leaves
+    # 30 seconds beyond the default hold. Too short wastes fills, too long
+    # delays fallback. Check lunar_git_cache_first_pack_byte_seconds plus setup.
+    # Require waitSeconds + 15 or more, within both attempt limits.
+    firstPackSeconds: 60
+  # Empty until you list trusted hosts. Include only hosts where all readers
+  # of a repo can see all its objects. The cache rejects unlisted hosts.
+  # List Git server hostnames as strings. Use the names from clone URLs,
+  # including the port (1 to 65535) if there is one.
+  # Only GitHub and GitLab are supported, including self-hosted ones.
+  # Example:
+  #   allowedHosts:
+  #     - github.com
+  #     - gitlab.example.com
+  allowedHosts: []
+  # Expire commits after 1 to 9999 days without use. A later successful clean
+  # can reclaim unreachable objects. There is no erasure deadline.
+  # Three days covers a weekend. Shorter retention costs more fetches,
+  # longer retention uses disk. Off disables only age-based expiry.
+  expireCommits:
+    enabled: true
+    afterDays: 3
+  # The cache's volume: a generic ephemeral volume, created and deleted with the
+  # pod. It holds source code, so use an encrypted StorageClass with
+  # reclaimPolicy: Delete. Exclude the PersistentVolumeClaims with the label
+  # app.kubernetes.io/component: git-cache from backups and snapshots. The disk
+  # itself doesn't have that label. When space runs low, the cache removes
+  # the least recently used copies first.
+  storage:
+    # Empty uses the cluster default for portability. For EBS gp3 start
+    # with an encrypted class at 500 MiB/s and 3,000 IOPS. Large spool
+    # writes can make small fetches queue.
+    #
+    # In our mixed load test, jobs arrived over 30 minutes. Each of four
+    # large repos received 60 pushes, one job per push. Each large job
+    # had a 3% chance of requesting full history. In each run, 4 of 240
+    # large jobs requested it. All four exceeded the cache's memory budget
+    # and timed out going direct.
+    # Small jobs arrived at three per second, 5,400 per run. Each job had
+    # a 5% chance of checking out files. Elapsed small-job times include
+    # direct fallbacks.
+    #
+    # We used Docker on a Mac. Each capped run limited reads and writes
+    # separately. The uncapped run had no throughput or IOPS limit.
+    # Raising throughput from 125 to 250 MiB/s cut small-job p95 from
+    # 11.98 s to 2.39 s.
+    # At 500 MiB/s, small-job p95 fell to 0.57 s without raising the
+    # 3,000 IOPS limit per direction. We didn't measure IOPS. The p95
+    # wait at the pod was 0.50 s including setup.
+    # lunar_git_cache_first_pack_byte_seconds measures only the time
+    # from the first fetch POST to the first write of pack data.
+    #
+    # Git server CPU use barely changed across speeds. The whole server
+    # container used 893–939 CPU seconds over about 41 minutes per run,
+    # including retries. On this Mac, some disk syncs took several seconds,
+    # often at 30-second intervals, even with Docker limits removed.
+    # We didn't test EBS.
+    #
+    # A single volume needs headroom for the sum of reads and writes.
+    # At about $0.04 per extra MiB/s-month, 500 adds about $15 per volume
+    # per month. Check regional pricing, volume limits and node EBS limits.
+    # Consider less for small fleets with few large repos. Raise throughput
+    # if small pods wait seconds for first pack data while writes hit the cap.
+    # Check VolumeThroughputExceededCheck and VolumeIOPSExceededCheck.
+    className: ""
+    # Use a positive Kubernetes quantity. Budget for active repos plus a
+    # second copy of the largest for cleanup.
+    # 30Gi leaves room for several small repos. A smaller disk may evict
+    # active copies. Larger disks cost more. Check free space and
+    # lunar_git_cache_removed_to_make_room_total.
+    size: 30Gi
+  image:
+    # Omit whitespace, tags and digests. A registry port is allowed.
+    repository: "ghcr.io/earthly/lunar-git-cache"
+    pullPolicy: IfNotPresent
+    # Quote the tag and omit whitespace. Required when enabled. Pin the
+    # release as <version>@sha256:<index-digest> using the verified index
+    # digest (64 lowercase hexadecimal digits).
+    tag: ""
+  # The memory request defaults to the limit. Kubernetes rejects a request
+  # above the limit. The cache needs at least 32Mi to start. Use at least
+  # 2Gi in operation. This allows about 2.7 million Git objects per base or
+  # full clone. Larger repos go direct.
+  # 4Gi allows about 6 million but needs more node memory. Check
+  # lunar_git_cache_fetches_total for too_big_for_memory.
+  resources:
+    requests:
+      cpu: "1"
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  nodeSelector: {}
+  tolerations: []
+  # Empty uses the cluster's default priority, which the Hub, operator and Grafana
+  # have too. A class with a lower one lets them run first when a node is lost.
+  priorityClassName: ""
 grafana:
   # How Grafana is provided. One of:
   #   chart           — the chart runs a bundled stock Grafana pod and provisions

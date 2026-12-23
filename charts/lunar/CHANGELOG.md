@@ -11,6 +11,55 @@ history see `git log -- charts/lunar/`.
 
 ## [Unreleased]
 
+### Added
+
+- `gitCache.networkPolicy.enabled` creates an optional NetworkPolicy. It
+  allows the script namespace on `http` (8010). Set
+  `gitCache.networkPolicy.metricsFrom` to limit
+  access to `health` (8011), which otherwise accepts all sources. Enable
+  `gitCache.networkPolicy.egress.enabled` to restrict DNS and Git traffic.
+  Both switches default to off and require a CNI that enforces NetworkPolicy.
+  Probes share `health` with metrics. The default Git peers include private
+  ranges. Add proxies to `egress.to` and configure other DNS resolvers in
+  `egress.dns`. See [Git cache network policy](https://github.com/earthly/charts#git-cache-network-policy).
+- The cache's memory request defaults to `gitCache.resources.limits.memory`.
+  Kubernetes checks an explicit request against the limit.
+- Before upgrading, remove `HUB_GIT_CACHE_TIMEOUTS` and `HUB_HUB_GIT_CACHE_TIMEOUTS`
+  from `hub.extraEnv` and `OPERATOR_GIT_CACHE_URL`, `OPERATOR_GIT_CACHE_WAIT_TIMEOUT`
+  and `OPERATOR_GIT_CACHE_TIMEOUTS` from `operator.extraEnv`. The chart reserves
+  all five names even with the cache disabled.
+- The chart rejects unknown keys in chart-owned `gitCache` settings. When
+  enabled, the cache requires a positive `gitCache.storage.size` and an
+  image repository without whitespace or a tag. Quote `gitCache.image.tag`
+  and omit whitespace. The chart accepts SHA-256 digests only, with 64
+  lowercase hexadecimal digits.
+  List allowed hosts as strings. Routing requires a valid cache hostname
+  derived from `clusterDomain`.
+- `gitCache.tuning` sets retry delays, pin queue time, access checks,
+  concurrency and checkout deadlines. The defaults keep existing budgets.
+  `keepWaitingSeconds` must be at most 10 times `retryMaxSeconds`.
+  Access checks may allow a revoked login
+  for the reuse window, at most 15 minutes.
+- One optional Git cache pod shares downloads from your Git server across
+  script pods. `gitCache.enabled` deploys the cache, its
+  volume (30Gi by default), Service on port 8010 and ServiceAccount. It needs
+  `gitCache.image.tag` and `gitCache.allowedHosts`. The Service name including
+  `-git-cache` must fit in 63 characters.
+  `gitCache.routeClones` sends clones through the cache. Both switches are off
+  by default. Routing requires images that support `/shallow/` and `/full/`
+  cache URLs. Check [repository access, the network path and image versions](https://github.com/earthly/charts#git-cache)
+  before enabling the cache. Even with routing off, any client that can reach
+  the Service can use it. Script pods send Git logins and receive source code over
+  plain HTTP. We strongly recommend enforced network restrictions and a mesh
+  that verifies the cache's identity with mutual TLS.
+  The cache can hold the first fetch for `gitCache.waitSeconds` (default 30).
+  If it fails before any pack data arrives, the script pod clones directly.
+  `gitCache.coldDownloadsPerHost` limits first downloads of new repositories
+  to 8 at a time per Git server by default.
+  `gitCache.upstreamStallSeconds` sets the upstream stall window for ordinary
+  fetches and cold downloads (30 to 300 seconds, default 60).
+  Choose a volume performance profile with `gitCache.storage.className`.
+
 ## [6.0.0]
 
 ### Changed

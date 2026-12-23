@@ -170,6 +170,17 @@ spec:
             - name: OPERATOR_SNIPPET_POD_TOPOLOGY_SPREAD_CONSTRAINTS
               value: {{ .Values.operator.scriptPodTopologySpreadConstraints | toJson | quote }}
             {{- end }}
+            {{- if (.Values.gitCache | default dict).routeClones }}
+            {{- /* The init container adds /<copy>/<host>/<path>.git and sends wait_ms on the first fetch. */}}
+            - name: OPERATOR_GIT_CACHE_URL
+              value: {{ printf "http://%s:8010" (include "lunar.gitCacheHost" .) | quote }}
+            - name: OPERATOR_GIT_CACHE_WAIT_TIMEOUT
+              value: {{ printf "%ds" (int .Values.gitCache.waitSeconds) | quote }}
+            {{- with include "lunar.gitCacheTimeouts" . }}
+            - name: OPERATOR_GIT_CACHE_TIMEOUTS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.operator.extraEnv }}
               {{- toYaml . | nindent 12 }}
             {{- end }}
