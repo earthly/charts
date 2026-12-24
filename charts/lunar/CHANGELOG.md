@@ -13,7 +13,8 @@ history see `git log -- charts/lunar/`.
 
 ## [7.0.1]
 
-Chart-only release using the same default images as 7.0.0.
+Chart-only release for the bundled Grafana security update. The Lunar images are
+the same as in 7.0.0.
 
 ### Security
 
