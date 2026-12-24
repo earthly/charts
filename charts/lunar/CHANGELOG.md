@@ -11,6 +11,21 @@ history see `git log -- charts/lunar/`.
 
 ## [Unreleased]
 
+## [7.0.1]
+
+Chart-only release using the same default images as 7.0.0.
+
+### Security
+
+- Upgrade the bundled Grafana from 13.1.10 to 13.1.13, fixing
+  [CVE-2026-142621](https://grafana.com/security/security-advisories/cve-2026-142621/)
+  (critical). Anyone with the Viewer role, or any visitor when
+  `grafana.anonymousViewer` is on, could crash Grafana and possibly run code in
+  its pod. To patch without upgrading the chart, set
+  `grafana.image.tag: "13.1.13"`. If you run your own Grafana (`external` or
+  `external-manual` mode), upgrade it to 12.4.18, 13.0.16, 13.1.13, 13.2.9,
+  13.3.4, 13.4.1 or later.
+
 ## [6.0.0]
 
 ### Changed
